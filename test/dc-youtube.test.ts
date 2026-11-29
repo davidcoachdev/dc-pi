@@ -10,6 +10,8 @@ import {
   getTranscript,
   getVideoDetails,
   isYtDlpAvailable,
+  parseTimestampToSeconds,
+  parseVttCues,
   resetYtDlpAvailabilityCache,
   validateYoutubeUrl,
   validateYoutubeUrlOrId,
@@ -71,7 +73,37 @@ test("dc-youtube: isYtDlpAvailable returns true and memoizes the result", () => 
   assert.equal(third, true);
 });
 
-test("dcYoutubeExtension registers all 4 YouTube tools and /dc-youtube command", () => {
+test("dc-youtube helpers: parseTimestampToSeconds parses various timestamp formats", () => {
+  assert.equal(parseTimestampToSeconds("00:00:15.500"), 15.5);
+  assert.equal(parseTimestampToSeconds("00:01:23,456"), 83.456);
+  assert.equal(parseTimestampToSeconds("01:23.500"), 83.5);
+  assert.equal(parseTimestampToSeconds("02:05"), 125);
+  assert.equal(parseTimestampToSeconds("01:00:00"), 3600);
+});
+
+test("dc-youtube: parseVttCues extracts structured cues with start and end times", () => {
+  const sampleVtt = `WEBVTT
+Kind: captions
+
+00:00:00.500 --> 00:00:04.000 align:start position:0%
+<c>Bienvenido</c> al curso de arquitectura
+
+00:00:04.000 --> 00:00:08.500
+En este capítulo veremos los contratos de interfaz
+`;
+
+  const cues = parseVttCues(sampleVtt);
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0]!.startTime, 0.5);
+  assert.equal(cues[0]!.endTime, 4.0);
+  assert.equal(cues[0]!.text, "Bienvenido al curso de arquitectura");
+
+  assert.equal(cues[1]!.startTime, 4.0);
+  assert.equal(cues[1]!.endTime, 8.5);
+  assert.equal(cues[1]!.text, "En este capítulo veremos los contratos de interfaz");
+});
+
+test("dcYoutubeExtension registers all 5 YouTube tools and /dc-youtube command", () => {
   const registeredTools: string[] = [];
   const registeredCommands: string[] = [];
 
@@ -91,6 +123,7 @@ test("dcYoutubeExtension registers all 4 YouTube tools and /dc-youtube command",
     "dc_youtube_video_get",
     "dc_youtube_transcript_get",
     "dc_youtube_channel_search",
+    "dc_youtube_course_chapters_get",
   ];
 
   for (const tool of expectedTools) {

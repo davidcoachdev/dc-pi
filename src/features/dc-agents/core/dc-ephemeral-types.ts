@@ -280,6 +280,7 @@ export const DC_TOOL_BRICKS: Record<DcToolBrick, string[]> = {
     "dc_youtube_video_get",
     "dc_youtube_transcript_get",
     "dc_youtube_channel_search",
+    "dc_youtube_course_chapters_get",
   ],
   "api": [
     "dc_api_rest",
@@ -383,6 +384,7 @@ export type DcAgentArchetype =
   // DC Studio Specialized Auxiliaries
   | "dc-researcher"
   | "dc-news-to-day"
+  | "dc-course-curator"
   | "dc-ui-visual-inspector"
   | "dc-browser-inspector"
   | "dc-pr-comment-analyst"
@@ -404,6 +406,8 @@ export const DC_ARCHETYPE_ALIASES: Record<string, DcAgentArchetype> = {
   "odd-worker": "dc-odd-worker",
   "odd-verifier": "dc-odd-verifier",
   "odd-planner": "dc-odd-planner",
+  "course-curator": "dc-course-curator",
+  "dc-course-curator": "dc-course-curator",
   "dc-smoke-subagent": "dc-smoke",
   "ui-visual-inspector": "dc-ui-visual-inspector",
   "pr-comment-analyst": "dc-pr-comment-analyst",
@@ -509,6 +513,14 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     name: "dc-news-to-day",
     description: "Investiga noticias tecnológicas, lanzamientos y genera informe narrativo y fuentes.",
     toolBricks: ["web-search", "youtube", "audio", "fs-read"],
+    behaviorBricks: ["source-verification", "artifact-contract", "non-empty-response"],
+    recommendedModel: "gemini-3.8-flash-high",
+    defaultEffort: "high",
+  },
+  "dc-course-curator": {
+    name: "dc-course-curator",
+    description: "Curaduría técnica de cursos y conferencias: extrae capítulos, segmenta transcripciones, extrae código y genera resúmenes estructurados sin sobrecarga de contexto.",
+    toolBricks: ["youtube", "fs-read", "fs-write", "github"],
     behaviorBricks: ["source-verification", "artifact-contract", "non-empty-response"],
     recommendedModel: "gemini-3.8-flash-high",
     defaultEffort: "high",

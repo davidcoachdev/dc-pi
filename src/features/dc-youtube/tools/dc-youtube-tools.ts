@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+  getCourseChapters,
   getTranscript,
   getVideoDetails,
   searchChannels,
@@ -177,6 +178,56 @@ export function registerDcYoutubeTools(pi: ExtensionAPI): void {
       } catch (err: any) {
         return {
           content: [{ type: "text", text: `Error en dc_youtube_channel_search: ${err.message}` }],
+          details: { error: err.message },
+          isError: true,
+        };
+      }
+    },
+  });
+
+  // 5. Course chapters & transcript segments tool
+  pi.registerTool({
+    name: "dc_youtube_course_chapters_get",
+    label: "DC YouTube Course Chapters Get",
+    description: "Extrae y segmenta la transcripción de un curso o video de YouTube por capítulos con marcas de tiempo (inicio y fin), ideal para análisis y curaduría en paralelo.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "URL o ID del video de YouTube" },
+        language: { type: "string", description: "Idioma preferido de subtítulos (ej: 'es', 'en', 'es,en'). Default: 'es,en'" },
+      },
+      required: ["url"],
+    } as any,
+    async execute(_id, params: any): Promise<any> {
+      try {
+        const res = await getCourseChapters(params.url, {
+          language: params.language,
+        });
+
+        if (res.totalChapters === 0) {
+          return {
+            content: [{
+              type: "text",
+              text: `No se encontraron capítulos ni transcripción para el video "${res.videoTitle}" (${res.url}).`,
+            }],
+            details: res,
+          };
+        }
+
+        const summary = res.chapters.map((ch) =>
+          `#### [${ch.chapterIndex}] ${ch.chapterTitle} (${ch.formattedTime})\n${ch.transcriptText ? ch.transcriptText.slice(0, 300) + (ch.transcriptText.length > 300 ? "..." : "") : "_Sin transcripción en este tramo_"}`
+        ).join("\n\n");
+
+        return {
+          content: [{
+            type: "text",
+            text: `### Curso / Video: ${res.videoTitle}\n- Canal: ${res.channelTitle} (${res.url})\n- Duración: ${res.durationFormatted ?? "—"} | Total capítulos: ${res.totalChapters}\n\n${summary}`,
+          }],
+          details: res,
+        };
+      } catch (err: any) {
+        return {
+          content: [{ type: "text", text: `Error en dc_youtube_course_chapters_get: ${err.message}` }],
           details: { error: err.message },
           isError: true,
         };

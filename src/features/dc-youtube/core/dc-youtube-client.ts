@@ -5,6 +5,9 @@ import * as os from "node:os";
 import { promisify } from "node:util";
 import type {
   YoutubeChannelInfo,
+  YoutubeChapterTranscript,
+  YoutubeCourseChaptersResult,
+  YoutubeCue,
   YoutubeSearchOptions,
   YoutubeSearchResultItem,
   YoutubeTranscriptOptions,
@@ -374,4 +377,153 @@ export function cleanVttText(vtt: string): string {
 
   // Agrupar en párrafos de lectura natural
   return cleanedLines.join(" ");
+}
+
+/**
+ * Convierte un timestamp WebVTT/SRT o de video ("00:01:23.456", "01:23.456", "01:23") a segundos numéricos.
+ */
+export function parseTimestampToSeconds(ts: string): number {
+  const clean = ts.trim().replace(",", ".");
+  const parts = clean.split(":").map(Number);
+  if (parts.some((p) => Number.isNaN(p))) return 0;
+  if (parts.length === 3) {
+    return (parts[0] ?? 0) * 3600 + (parts[1] ?? 0) * 60 + (parts[2] ?? 0);
+  }
+  if (parts.length === 2) {
+    return (parts[0] ?? 0) * 60 + (parts[1] ?? 0);
+  }
+  if (parts.length === 1) {
+    return parts[0] ?? 0;
+  }
+  return 0;
+}
+
+/**
+ * Parsea un archivo de subtítulos WebVTT o SRT preservando las marcas de tiempo (inicio y fin) de cada cue,
+ * limpiando tags de formato y deduplicando líneas consecutivas idénticas.
+ */
+export function parseVttCues(vtt: string): YoutubeCue[] {
+  const blocks = vtt.replace(/\r\n/g, "\n").split(/\n\s*\n/);
+  const cues: YoutubeCue[] = [];
+  let prevText = "";
+
+  for (const block of blocks) {
+    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) continue;
+
+    const arrowLineIndex = lines.findIndex((l) => l.includes("-->"));
+    if (arrowLineIndex === -1) continue;
+
+    const arrowLine = lines[arrowLineIndex]!;
+    const [rawStart, rawEndWithMeta] = arrowLine.split("-->").map((s) => s.trim());
+    if (!rawStart || !rawEndWithMeta) continue;
+
+    const rawEnd = rawEndWithMeta.split(/\s+/)[0]!;
+
+    const startTime = parseTimestampToSeconds(rawStart);
+    const endTime = parseTimestampToSeconds(rawEnd);
+
+    const textLines = lines.slice(arrowLineIndex + 1);
+    const text = textLines
+      .map((l) => l.replace(/<[^>]+>/g, "").trim())
+      .filter(Boolean)
+      .join(" ");
+
+    if (!text) continue;
+
+    if (text !== prevText) {
+      cues.push({ startTime, endTime, text });
+      prevText = text;
+    }
+  }
+
+  return cues;
+}
+
+/**
+ * Extrae y segmenta la transcripción de un curso o video técnico por capítulos oficiales
+ * o bloques temporales (10 minutos), listos para delegación paralela a subagentes de curaduría.
+ */
+export async function getCourseChapters(
+  urlOrId: string,
+  options?: { language?: string; timeoutMs?: number },
+): Promise<YoutubeCourseChaptersResult> {
+  const target = validateYoutubeUrlOrId(urlOrId);
+  const videoDetails = await getVideoDetails(target, options?.timeoutMs);
+
+  let rawTranscript: string;
+  try {
+    const transcriptRes = await getTranscript({
+      urlOrId: target,
+      language: options?.language ?? "es,en",
+      clean: false,
+      timeoutMs: options?.timeoutMs,
+    });
+    rawTranscript = transcriptRes.transcriptText;
+  } catch (_err) {
+    return {
+      videoId: videoDetails.id,
+      videoTitle: videoDetails.title,
+      channelTitle: videoDetails.channelTitle,
+      url: videoDetails.url,
+      durationSeconds: videoDetails.durationSeconds,
+      durationFormatted: videoDetails.durationFormatted,
+      totalChapters: 0,
+      chapters: [],
+    };
+  }
+
+  const cues = parseVttCues(rawTranscript);
+
+  let boundaries: Array<{ title: string; startTime: number; endTime?: number }> = [];
+
+  if (videoDetails.chapters && videoDetails.chapters.length > 0) {
+    boundaries = videoDetails.chapters;
+  } else {
+    const totalSec = videoDetails.durationSeconds || (cues.length > 0 ? cues[cues.length - 1]!.endTime : 0);
+    const blockInterval = 600;
+    if (totalSec <= blockInterval) {
+      boundaries.push({ title: "Capítulo Completo", startTime: 0, endTime: totalSec });
+    } else {
+      let currentStart = 0;
+      let partIndex = 1;
+      while (currentStart < totalSec) {
+        const nextEnd = Math.min(currentStart + blockInterval, totalSec);
+        boundaries.push({
+          title: `Parte ${partIndex} (${formatDuration(currentStart)} - ${formatDuration(nextEnd)})`,
+          startTime: currentStart,
+          endTime: nextEnd,
+        });
+        currentStart = nextEnd;
+        partIndex++;
+      }
+    }
+  }
+
+  const chapterTranscripts: YoutubeChapterTranscript[] = boundaries.map((b, idx) => {
+    const matchingCues = cues.filter(
+      (c) => c.startTime >= b.startTime && (b.endTime === undefined || c.startTime < b.endTime),
+    );
+    const chapterText = matchingCues.map((c) => c.text).join(" ").trim();
+
+    return {
+      chapterIndex: idx + 1,
+      chapterTitle: b.title,
+      startTime: b.startTime,
+      endTime: b.endTime,
+      formattedTime: formatDuration(b.startTime),
+      transcriptText: redactSecrets(chapterText),
+    };
+  });
+
+  return {
+    videoId: videoDetails.id,
+    videoTitle: videoDetails.title,
+    channelTitle: videoDetails.channelTitle,
+    url: videoDetails.url,
+    durationSeconds: videoDetails.durationSeconds,
+    durationFormatted: videoDetails.durationFormatted,
+    totalChapters: chapterTranscripts.length,
+    chapters: chapterTranscripts,
+  };
 }

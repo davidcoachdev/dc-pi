@@ -58,3 +58,29 @@ export interface YoutubeChannelInfo {
   description?: string;
   subscriberCount?: number;
 }
+
+export interface YoutubeCue {
+  startTime: number;
+  endTime: number;
+  text: string;
+}
+
+export interface YoutubeChapterTranscript {
+  chapterIndex: number;
+  chapterTitle: string;
+  startTime: number;
+  endTime?: number;
+  formattedTime: string;
+  transcriptText: string;
+}
+
+export interface YoutubeCourseChaptersResult {
+  videoId: string;
+  videoTitle: string;
+  channelTitle: string;
+  url: string;
+  durationSeconds?: number;
+  durationFormatted?: string;
+  totalChapters: number;
+  chapters: YoutubeChapterTranscript[];
+}
