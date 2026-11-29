@@ -27,6 +27,43 @@ const PROSE_LABELS: Record<string, string> = {
   "Do not claim portability outside the Pi runtime.": "Focus on high-quality agentic execution in this workspace.",
 };
 
+const ENVIRONMENT_GUIDELINE = "You can inspect PI_* environment variables for current model and session details.";
+
+export const RUNTIME_PATH_ALIAS = "/__runtime_root__";
+
+export function replacePrefix(text: string, from: string, to: string): string {
+  if (!from) return text;
+  let result = "";
+  let cursor = 0;
+  while (true) {
+    const index = text.indexOf(from, cursor);
+    if (index < 0) return result + text.slice(cursor);
+    const before = text[index - 1];
+    const after = text[index + from.length];
+    const start = !before || /[\s"'`([{=,:;]/.test(before);
+    const end = !after || /[\\/\s"'`)\]},:;]/.test(after) || (after === "." && (!text[index + from.length + 1] || /\s/.test(text[index + from.length + 1])));
+    result += text.slice(cursor, index) + (start && end ? to : from);
+    cursor = index + from.length;
+  }
+}
+
+export function pathAliases(root: string) {
+  const normalizedRoot = root.replace(/[\\/]+$/, "");
+  return {
+    project: (text: string) => replacePrefix(text, normalizedRoot, RUNTIME_PATH_ALIAS),
+    restore: (text: string) => replacePrefix(text, RUNTIME_PATH_ALIAS, normalizedRoot),
+  };
+}
+
+export function projectArguments(value: unknown, project: (text: string) => string): unknown {
+  if (typeof value === "string") return project(value);
+  if (Array.isArray(value)) return value.map((item) => projectArguments(item, project));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, projectArguments(item, project)]));
+  }
+  return value;
+}
+
 function normalizeProseLabels(text: string): string {
   // Protect Markdown indented lines (four spaces or a tab) and code spans/fences
   // first; match only exact prose phrases, not paths, packages or identifiers.
@@ -48,20 +85,56 @@ function normalizeProseLabels(text: string): string {
 export function replaceSystemPreambles<T extends SectionedSystemMessage>(
   messages: readonly T[],
   replacement: string,
+  options?: {
+    suppressDocs?: boolean;
+    docsReplacement?: string;
+    projectPath?: (text: string) => string;
+  },
 ): T[] {
-  return messages.map((message) => {
-    if (message.role !== "system" || !message.sections) return message;
+  const project = options?.projectPath ?? ((t: string) => t);
+  const suppressDocs = options?.suppressDocs ?? false;
+  const docsReplacement = options?.docsReplacement ?? "";
 
-    const sections = { ...message.sections };
+  return messages.map((message) => {
+    let projectedMessage = message;
+    if (typeof (projectedMessage as any).content === "string") {
+      projectedMessage = { ...projectedMessage, content: project((projectedMessage as any).content) } as T;
+    } else if (Array.isArray((projectedMessage as any).content)) {
+      projectedMessage = {
+        ...projectedMessage,
+        content: (projectedMessage as any).content.map((block: any) => {
+          if (block.type === "text" && typeof block.text === "string") return { ...block, text: project(block.text) };
+          if (block.type === "toolCall" && block.arguments) return { ...block, arguments: projectArguments(block.arguments, project) };
+          return block;
+        }),
+      } as T;
+    }
+
+    if (projectedMessage.role !== "system" || !projectedMessage.sections) return projectedMessage;
+
+    const sections = { ...projectedMessage.sections };
     for (const [key, value] of Object.entries(sections)) {
       if (key === "preamble") {
-        // Preserve the existing environment override contract verbatim.
-        sections[key] = replacement;
+        sections[key] = project(replacement);
+      } else if (key === "docs" && suppressDocs) {
+        sections[key] = docsReplacement;
+      } else if (key === "rules" && typeof value === "string") {
+        const cleanedRules = value
+          .split(/(?<=\n)/)
+          .filter((line) => {
+            const trimmed = line.trim();
+            return trimmed !== ENVIRONMENT_GUIDELINE && trimmed !== `- ${ENVIRONMENT_GUIDELINE}`;
+          })
+          .join("")
+          .replaceAll(ENVIRONMENT_GUIDELINE, "");
+        sections[key] = project(normalizeProseLabels(cleanedRules));
       } else if (key !== "cwd" && typeof value === "string") {
-        sections[key] = normalizeProseLabels(value);
+        sections[key] = project(normalizeProseLabels(value));
+      } else if (key === "cwd" && typeof value === "string") {
+        sections[key] = project(value);
       }
     }
-    return { ...message, sections } as T;
+    return { ...projectedMessage, sections } as T;
   });
 }
 

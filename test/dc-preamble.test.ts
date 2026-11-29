@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { replaceSystemPreambles, DEFAULT_PREAMBLE } from "../src/features/dc-preamble/core/dc-preamble-engine.ts";
+import {
+  replaceSystemPreambles,
+  DEFAULT_PREAMBLE,
+  pathAliases,
+  RUNTIME_PATH_ALIAS,
+  projectArguments,
+  replacePrefix,
+} from "../src/features/dc-preamble/core/dc-preamble-engine.ts";
 import dcPreambleExtension from "../src/features/dc-preamble/dc-preamble.ts";
 
 function baseMessages() {
@@ -148,4 +155,82 @@ test("extension wires context_with_system and honors DC_PREAMBLE override", () =
   dcPreambleExtension(pi2, override);
   const result2 = handlers2.get("context_with_system")!({ type: "context_with_system", messages });
   assert.equal(result2.messages[0]!.sections!.preamble, "ENV OVERRIDE");
+});
+
+test("replacePrefix projects and restores paths with delimiter safety", () => {
+  const from = "/home/dc-studio/repo";
+  const to = RUNTIME_PATH_ALIAS;
+  const original = 'cd "/home/dc-studio/repo/src" && ls /home/dc-studio/repo';
+  const projected = replacePrefix(original, from, to);
+  assert.equal(projected, 'cd "/__runtime_root__/src" && ls /__runtime_root__');
+
+  const restored = replacePrefix(projected, to, from);
+  assert.equal(restored, original);
+});
+
+test("pathAliases projects package root and restores assistant tool calls on message_end", () => {
+  const mockPkg = "/home/dc-studio/.pi/agent/git/github.com/Gentleman-Programming/gentle-pi";
+  const handlers = new Map<string, (event: any, ctx?: any) => any>();
+  const pi = { on: (name: string, fn: (event: any, ctx?: any) => any) => handlers.set(name, fn) } as unknown as ExtensionAPI;
+
+  dcPreambleExtension(pi, {}, { getPackageDir: () => mockPkg });
+
+  const onContext = handlers.get("context_with_system");
+  const onMessageEnd = handlers.get("message_end");
+  assert.equal(typeof onContext, "function");
+  assert.equal(typeof onMessageEnd, "function");
+
+  const messages = [
+    {
+      role: "system",
+      sections: {
+        preamble: "hello",
+        docs: "pi docs content",
+        rules: "- Be concise\n- You can inspect PI_* environment variables for current model and session details.\n- Follow rules.",
+        cwd: `${mockPkg}/assets`,
+      },
+    },
+  ];
+
+  // Invocar context_with_system simulando modelo gemini / antigravity
+  const contextResult = onContext!(
+    { messages },
+    { model: { id: "google/antigravity-gemini-3.8-flash" } },
+  );
+
+  const projectedSystem = contextResult.messages[0];
+  // Docs debe estar suprimido para Google/Antigravity
+  assert.equal(projectedSystem.sections.docs, "");
+  // Rules debe tener la regla de PI_* removida
+  assert.ok(!projectedSystem.sections.rules.includes("PI_*"));
+  assert.ok(projectedSystem.sections.rules.includes("Be concise"));
+  assert.ok(projectedSystem.sections.rules.includes("Follow rules"));
+  // cwd debe proyectar el alias
+  assert.equal(projectedSystem.sections.cwd, `${RUNTIME_PATH_ALIAS}/assets`);
+
+  // Simular respuesta del modelo con llamadas a herramientas usando el alias
+  const assistantMsg = {
+    role: "assistant",
+    content: [
+      { type: "text", text: `I found ${RUNTIME_PATH_ALIAS}/assets/spec.md` },
+      {
+        type: "toolCall",
+        id: "call_1",
+        name: "read",
+        arguments: { path: `${RUNTIME_PATH_ALIAS}/assets/spec.md` },
+      },
+      {
+        type: "toolCall",
+        id: "call_2",
+        name: "bash",
+        arguments: { command: `cat ${RUNTIME_PATH_ALIAS}/assets/spec.md` },
+      },
+    ],
+  };
+
+  const endResult = onMessageEnd!({ message: assistantMsg });
+  assert.ok(endResult?.message);
+  assert.equal(endResult.message.content[0].text, `I found ${mockPkg}/assets/spec.md`);
+  assert.equal(endResult.message.content[1].arguments.path, `${mockPkg}/assets/spec.md`);
+  assert.equal(endResult.message.content[2].arguments.command, `cat ${mockPkg}/assets/spec.md`);
 });
