@@ -18,30 +18,81 @@ import { createSuperAgentsSidebarCard } from "../components/dc-sidebar-super-age
 import { createDcMobileSidebarCard } from "../../dc-mobile/views/dc-mobile-sidebar-card.ts";
 import { readSidebarPrefs } from "../core/dc-sidebar-prefs.ts";
 
+function disposeComponentTree(comp: unknown, visited = new WeakSet<object>()): void {
+  if (!comp || typeof comp !== "object") return;
+  if (visited.has(comp)) return;
+  visited.add(comp);
+
+  const disposable = comp as {
+    dispose?: () => void;
+    destroy?: () => void;
+    children?: unknown[];
+    options?: { content?: unknown };
+  };
+
+  if (typeof disposable.dispose === "function") {
+    try {
+      disposable.dispose();
+    } catch {
+      /* best-effort */
+    }
+  } else if (typeof disposable.destroy === "function") {
+    try {
+      disposable.destroy();
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  if (Array.isArray(disposable.children)) {
+    for (const child of disposable.children) {
+      disposeComponentTree(child, visited);
+    }
+  }
+
+  if (disposable.options && typeof disposable.options === "object" && disposable.options.content) {
+    disposeComponentTree(disposable.options.content, visited);
+  }
+}
+
 export class DcPadding implements Component {
+  private child: Component;
+  private padTop: number;
+  private padBottom: number;
+  private padX: number;
+
   constructor(
-    private child: Component, 
-    private padTop: number = 0, 
-    private padBottom: number = 0, 
-    private padX: number = 1
-  ) {}
-  
+    child: Component,
+    padTop: number = 0,
+    padBottom: number = 0,
+    padX: number = 1,
+  ) {
+    this.child = child;
+    this.padTop = padTop;
+    this.padBottom = padBottom;
+    this.padX = padX;
+  }
+
   render(width: number): string[] {
     const innerWidth = Math.max(0, width - this.padX * 2);
     const lines = this.child.render(innerWidth) || [];
-    
+
     const padStr = " ".repeat(this.padX);
     const paddedLines = lines.map(l => padStr + l + padStr);
-    
+
     const empty = " ".repeat(width);
     const topPad = new Array(this.padTop).fill(empty);
     const botPad = new Array(this.padBottom).fill(empty);
-    
+
     return [...topPad, ...paddedLines, ...botPad];
   }
-  
+
   invalidate() { this.child.invalidate?.(); }
-  
+
+  dispose(): void {
+    disposeComponentTree(this.child);
+  }
+
   handleMouse(event: any) {
     if (event.y >= this.padTop) {
       const childEvent = { ...event, y: event.y - this.padTop };
@@ -55,11 +106,19 @@ export class DcPadding implements Component {
 }
 
 export class DcJustifiedRow implements Component {
+  public left: string | (() => string);
+  public right: string | (() => string);
+  public onClick?: () => void;
+
   constructor(
-    public left: string | (() => string),
-    public right: string | (() => string),
-    public onClick?: () => void,
-  ) {}
+    left: string | (() => string),
+    right: string | (() => string),
+    onClick?: () => void,
+  ) {
+    this.left = left;
+    this.right = right;
+    this.onClick = onClick;
+  }
   render(width: number): string[] {
     const leftText = typeof this.left === "function" ? this.left() : this.left;
     const rightText = typeof this.right === "function" ? this.right() : this.right;
@@ -89,15 +148,16 @@ export class DcSidebarPagedBody implements Component {
   private tui: any;
   private reqRender: () => void;
   private projectRoot: string;
+  private disposed = false;
 
   constructor(tui: any) {
     this.tui = tui;
     this.projectRoot = process.cwd();
-    this.reqRender = () => { 
+    this.reqRender = () => {
       try {
         const cache = this.tui?.terminal?.[Symbol.for("gentle-pi.experimental-sidebar.cache")];
         if (cache) cache.revision = (cache.revision ?? 0) + 1;
-        this.tui?.requestRender?.(); 
+        this.tui?.requestRender?.();
       } catch {}
     };
 
@@ -108,10 +168,18 @@ export class DcSidebarPagedBody implements Component {
 
   setTab(tabId: string): void {
     if (this.activeTab !== tabId) {
+      const previous = this.currentComponent;
       this.activeTab = tabId;
+      disposeComponentTree(previous);
       this.currentComponent = this.buildTabComponent(tabId);
       this.reqRender();
     }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    disposeComponentTree(this.currentComponent);
   }
 
   getActiveTab(): string {
@@ -187,6 +255,9 @@ export function getSidebarPagedBody(): DcSidebarPagedBody | undefined {
 }
 
 export function createSidebarBody(tui: any): Component {
+  if (activePagedBody) {
+    activePagedBody.dispose();
+  }
   activePagedBody = new DcSidebarPagedBody(tui);
   return activePagedBody;
 }

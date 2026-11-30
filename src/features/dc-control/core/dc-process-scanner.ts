@@ -14,6 +14,13 @@ export interface RunningPiProcess {
   osState?: "running" | "sleeping" | "stopped" | "zombie";
 }
 
+export interface ParsedProcStat {
+  comm: string;
+  stateChar: string;
+  osState: RunningPiProcess["osState"];
+  ppid: number;
+}
+
 function parseLinuxProcessState(stateChar: string): RunningPiProcess["osState"] {
   switch (stateChar) {
     case "R": return "running";
@@ -24,6 +31,41 @@ function parseLinuxProcessState(stateChar: string): RunningPiProcess["osState"] 
     case "Z": return "zombie";
     default: return "running";
   }
+}
+
+/**
+ * Parsea de forma segura Linux `/proc/[pid]/stat`.
+ * El campo `comm` va entre paréntesis `(...)` y puede contener espacios o paréntesis anidados,
+ * por lo que se localiza el último `)` y solo se divide la porción posterior.
+ */
+export function parseProcStat(statRaw: string): ParsedProcStat | null {
+  const firstParen = statRaw.indexOf("(");
+  const lastParen = statRaw.lastIndexOf(")");
+  if (firstParen === -1 || lastParen === -1 || lastParen <= firstParen) {
+    return null;
+  }
+
+  const comm = statRaw.slice(firstParen + 1, lastParen);
+  const remainder = statRaw.slice(lastParen + 1).trimStart();
+  if (!remainder) {
+    return null;
+  }
+
+  const fields = remainder.split(/\s+/);
+  const stateChar = fields[0];
+  if (!stateChar) {
+    return null;
+  }
+
+  const parsedPpid = parseInt(fields[1] || "0", 10);
+  const ppid = Number.isFinite(parsedPpid) ? parsedPpid : 0;
+
+  return {
+    comm,
+    stateChar,
+    osState: parseLinuxProcessState(stateChar),
+    ppid,
+  };
 }
 
 function classifyProcessRole(cwd: string, cmdline: string, isCurrent: boolean): { role: ProcessRole; displayLabel: string } {
@@ -113,11 +155,11 @@ export function scanRunningPiProcesses(): RunningPiProcess[] {
             if (fs.existsSync(statPath)) {
               try {
                 const statRaw = fs.readFileSync(statPath, "utf-8");
-                const parts = statRaw.split(" ");
-                // En Linux /proc/[pid]/stat: campo 2 es stateChar, campo 3 es ppid (índice 3 en split)
-                const stateChar = parts[2] || "R";
-                osState = parseLinuxProcessState(stateChar);
-                ppid = parseInt(parts[3] || "0", 10);
+                const parsed = parseProcStat(statRaw);
+                if (parsed) {
+                  osState = parsed.osState;
+                  ppid = parsed.ppid;
+                }
               } catch {}
             }
 

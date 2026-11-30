@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { getProjectInfo } from "../src/features/dc-sidebar/providers/dc-project-provider.ts";
+import { getProjectInfo, clearProjectInfoCache } from "../src/features/dc-sidebar/providers/dc-project-provider.ts";
 import { createStatusCard } from "../src/features/dc-sidebar/components/dc-sidebar-status-card.ts";
 import { LAYOUT_NODE } from "../src/features/dc-sidebar/core/dc-sidebar-types.ts";
 import { createSidebarHeader } from "../src/features/dc-sidebar/views/dc-sidebar-header.ts";
@@ -21,8 +24,20 @@ import {
   writeSidebarPrefs,
   readSidebarPrefs,
   getSidebarBreakpoint,
+  clearSidebarPrefsCache,
   DEFAULT_SIDEBAR_BREAKPOINT,
 } from "../src/features/dc-sidebar/core/dc-sidebar-prefs.ts";
+import {
+  dcWidget,
+  wrapMountedWidgets,
+  WIDGET_WRAPPED,
+  G_WIDGET_HOST,
+} from "../src/features/dc-sidebar/runtime/dc-sidebar-widgets.ts";
+import {
+  wrapDockWidgetsAbove,
+  unwrapDockWidgetsAbove,
+  WIDGET_WRAPPED as DOCK_WIDGET_WRAPPED,
+} from "../src/features/dc-sidebar/bottom-bar/dc-dock-widgets-interceptor.ts";
 import { writeFacePrefs } from "../src/features/dc-face/core/dc-face-prefs.ts";
 
 test("Sidebar Header renders topLine, titleBar with ⛩  Dc Studio, and ruleLine", () => {
@@ -524,5 +539,171 @@ test("dcSidebarExtension cleans up resize listener and startup timers across ses
   const rendersAtShutdown = renders;
   t.mock.timers.tick(2500);
   assert.equal(renders, rendersAtShutdown, "Pending startup timers must be cleared on session_shutdown");
+});
+
+test("dcWidget, wrapMountedWidgets, and wrapDockWidgetsAbove prevent double/triple wrapping (Symbol.for + WeakMap)", () => {
+  const prevHidden = readSidebarPrefs().hidden;
+  const prevHost = (globalThis as unknown as Record<symbol, unknown>)[G_WIDGET_HOST];
+
+  try {
+    writeSidebarPrefs({ hidden: true });
+    const mockTui = { terminal: { columns: 160, rows: 40 }, requestRender() {} };
+
+    const rawWidget = {
+      render: (_width: number) => [
+        "╭─ Todo ─╮",
+        "│ task 1 │",
+        "╰────────╯",
+      ],
+      invalidate() {},
+    };
+
+    // 1. dcWidget is idempotent across both wrapped and original references
+    const w1 = dcWidget(mockTui, rawWidget, "todo");
+    const w2 = dcWidget(mockTui, w1, "todo");
+    const w3 = dcWidget(mockTui, rawWidget, "todo");
+
+    assert.equal(w2, w1, "Wrapping an already-wrapped widget must return the exact same wrapper");
+    assert.equal(w3, w1, "Re-wrapping the original component must return the WeakMap-memoized wrapper");
+    assert.equal((w1 as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED], true);
+    assert.equal(WIDGET_WRAPPED, Symbol.for("dc.sidebar.widget.wrapped"));
+    assert.equal(DOCK_WIDGET_WRAPPED, WIDGET_WRAPPED);
+
+    const renderedOnce = w1.render(40).map((l) => l.replace(/\x1b\[[0-9;]*m/g, ""));
+    assert.equal(renderedOnce.filter((l) => l.includes("╔")).length, 1, "Must render exactly one double top border");
+    assert.equal(renderedOnce.filter((l) => l.includes("╚")).length, 1, "Must render exactly one double bottom border");
+    assert.ok(!renderedOnce.some((l) => l.includes(" Card ")), "Must never re-wrap into nested 'Card' frame");
+
+    // 2. wrapMountedWidgets does not re-wrap already wrapped entries
+    const aboveMap = new Map<string, any>([["todo", w1]]);
+    (globalThis as unknown as Record<symbol, unknown>)[G_WIDGET_HOST] = {
+      extensionWidgetsAbove: aboveMap,
+      ui: mockTui,
+    };
+    wrapMountedWidgets();
+    wrapMountedWidgets();
+    assert.equal(aboveMap.get("todo"), w1, "wrapMountedWidgets must preserve wrapped widget identity");
+
+    // 3. wrapDockWidgetsAbove is idempotent and does not double-frame already-framed widget output
+    const widgetsAbove: any = {
+      render: (width: number) => w1.render(width),
+      invalidate() {},
+    };
+    const origRender = widgetsAbove.render;
+    const dockComp: any = {
+      render: () => [],
+      invalidate() {},
+      [LAYOUT_NODE]: () => ({
+        type: "vstack",
+        entries: [
+          { component: { render: () => [], invalidate() {} } },
+          { component: { render: () => [], invalidate() {} } },
+          { component: widgetsAbove },
+          { component: { render: () => [], invalidate() {} } },
+        ],
+      }),
+    };
+    const dockTui: any = {
+      terminal: { columns: 160, rows: 40 },
+      layoutRoot: {
+        render: () => [],
+        invalidate() {},
+        [LAYOUT_NODE]: () => ({
+          type: "vstack",
+          entries: [
+            { component: { render: () => [], invalidate() {} } },
+            { component: dockComp },
+          ],
+        }),
+      },
+    };
+
+    assert.equal(wrapDockWidgetsAbove(dockTui), true);
+    const wrappedRenderFn = widgetsAbove.render;
+    assert.notEqual(wrappedRenderFn, origRender);
+    assert.equal(widgetsAbove[DOCK_WIDGET_WRAPPED], true);
+
+    // Calling wrapDockWidgetsAbove again must not re-wrap
+    assert.equal(wrapDockWidgetsAbove(dockTui), true);
+    assert.equal(wrapDockWidgetsAbove(dockTui), true);
+    assert.equal(widgetsAbove.render, wrappedRenderFn);
+
+    const dockLines = widgetsAbove.render(40).map((l: string) => l.replace(/\x1b\[[0-9;]*m/g, ""));
+    assert.equal(dockLines.filter((l: string) => l.includes("╔")).length, 1, "Dock interceptor must not double-frame");
+    assert.equal(dockLines.filter((l: string) => l.includes("╚")).length, 1);
+
+    // Unwrap restores original render cleanly
+    unwrapDockWidgetsAbove(dockTui);
+    assert.equal(widgetsAbove.render, origRender);
+    assert.equal(widgetsAbove[DOCK_WIDGET_WRAPPED], undefined);
+  } finally {
+    (globalThis as unknown as Record<symbol, unknown>)[G_WIDGET_HOST] = prevHost;
+    writeSidebarPrefs({ hidden: prevHidden });
+  }
+});
+
+test("dc-sidebar-prefs caches per resolved path, updates on write, and isolates PI_CODING_AGENT_DIR", () => {
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "dc-sidebar-prefs-a-"));
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "dc-sidebar-prefs-b-"));
+
+  try {
+    clearSidebarPrefsCache();
+    process.env.PI_CODING_AGENT_DIR = dirA;
+
+    // Initial defaults for dirA
+    const initialA = readSidebarPrefs();
+    assert.equal(initialA.hidden, false);
+    assert.equal(initialA.minWidth, DEFAULT_SIDEBAR_BREAKPOINT);
+
+    // Write updates cache immediately
+    writeSidebarPrefs({ hidden: true, minWidth: 156, activeTab: "ctrl" });
+    const updatedA = readSidebarPrefs();
+    assert.equal(updatedA.hidden, true);
+    assert.equal(updatedA.minWidth, 156);
+    assert.equal(updatedA.activeTab, "ctrl");
+
+    // Mutating returned copy must not corrupt cache
+    updatedA.minWidth = 999;
+    assert.equal(readSidebarPrefs().minWidth, 156);
+
+    // Switching PI_CODING_AGENT_DIR to dirB isolates prefs automatically
+    process.env.PI_CODING_AGENT_DIR = dirB;
+    const initialB = readSidebarPrefs();
+    assert.equal(initialB.hidden, false);
+    assert.equal(initialB.minWidth, DEFAULT_SIDEBAR_BREAKPOINT);
+    assert.equal(initialB.activeTab, "main");
+
+    writeSidebarPrefs({ hidden: false, minWidth: 172, activeTab: "mem" });
+    assert.equal(readSidebarPrefs().minWidth, 172);
+    assert.equal(readSidebarPrefs().activeTab, "mem");
+
+    // Switching back to dirA returns dirA's values
+    process.env.PI_CODING_AGENT_DIR = dirA;
+    assert.equal(readSidebarPrefs().minWidth, 156);
+    assert.equal(readSidebarPrefs().activeTab, "ctrl");
+  } finally {
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
+    clearSidebarPrefsCache();
+    fs.rmSync(dirA, { recursive: true, force: true });
+    fs.rmSync(dirB, { recursive: true, force: true });
+  }
+});
+
+test("getProjectInfo caches results per cwd within TTL and refreshes on clearProjectInfoCache", () => {
+  const cwd = process.cwd();
+  clearProjectInfoCache(cwd);
+
+  const info1 = getProjectInfo(cwd);
+  const info2 = getProjectInfo(cwd);
+  assert.equal(info2, info1, "Repeated calls within TTL must return cached reference");
+
+  clearProjectInfoCache(cwd);
+  const info3 = getProjectInfo(cwd);
+  assert.notEqual(info3, info1, "clearProjectInfoCache must invalidate cached entry");
 });
 

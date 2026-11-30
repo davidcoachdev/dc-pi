@@ -833,3 +833,97 @@ test("DcGitGraphPanel renders search input in upper right and filters commits by
   panel.handleInput("\x7f"); // Backspace
   assert.equal(panel.getSearchQuery(), "#cc");
 });
+
+test("DcGitGraphPanel allows typing 't' and 'T' in search without switching file tabs", () => {
+  const multiFileDetail = [
+    "commit 11112222",
+    "Author: Test User <test@example.com>",
+    "Date:   2026-09-28",
+    "",
+    "    feat: add test suite",
+    "",
+    "diff --git a/alpha.ts b/alpha.ts",
+    "@@ -1 +1 @@",
+    "+alpha",
+    "diff --git a/beta.ts b/beta.ts",
+    "@@ -1 +1 @@",
+    "+beta",
+  ];
+  const commitRecords = [
+    "* COMMIT_REC:aaa1111\x1faaa1111\x1f (HEAD -> main)\x1ffeat: add test suite\x1fTest User\x1f2026-09-28",
+    "* COMMIT_REC:bbb2222\x1fbbb2222\x1f\x1ffix: other commit\x1fBob\x1f2026-09-27",
+  ];
+  const graphData = parseGitGraph(commitRecords.join("\n"), undefined, "main");
+
+  const panel = new DcGitGraphPanel({
+    cwd: "/fake/repo",
+    theme: dummyTheme,
+    getGraphData: () => graphData,
+    getCommitDetail: () => multiFileDetail,
+    requestRender: () => {},
+  });
+
+  assert.equal(panel.getActiveFileIndex(), 0);
+
+  // Starting a search with 't' must type into search query instead of switching file tab
+  panel.handleInput("t");
+  panel.handleInput("e");
+  panel.handleInput("s");
+  panel.handleInput("t");
+  assert.equal(panel.getSearchQuery(), "test");
+  assert.equal(panel.getActiveFileIndex(), 0);
+
+  // Clear and test uppercase 'T' as well as mid-query 't'
+  panel.handleInput("\x1b");
+  panel.handleInput("T");
+  panel.handleInput("e");
+  panel.handleInput("s");
+  panel.handleInput("t");
+  assert.equal(panel.getSearchQuery(), "Test");
+  assert.equal(panel.getActiveFileIndex(), 0);
+
+  // Ctrl+Right still switches tabs reliably
+  panel.handleInput("\x1b[1;5C");
+  assert.equal(panel.getActiveFileIndex(), 1);
+});
+
+test("DcGitGraphPanel left-pane mouse wheel scrolls against filtered commits only", () => {
+  const commitRecords = [
+    "* COMMIT_REC:aaa1111\x1faaa1111\x1f (HEAD -> main)\x1ffeat(ui): alpha\x1fAlice\x1f2026-09-28",
+    "* COMMIT_REC:bbb2222\x1fbbb2222\x1f\x1ffix(core): beta\x1fBob\x1f2026-09-27",
+    "* COMMIT_REC:ccc3333\x1fccc3333\x1f\x1ffix(core): gamma\x1fBob\x1f2026-09-26",
+    "* COMMIT_REC:ddd4444\x1fddd4444\x1f\x1fdocs: delta\x1fCharlie\x1f2026-09-25",
+  ];
+  const graphData = parseGitGraph(commitRecords.join("\n"), undefined, "main");
+
+  const panel = new DcGitGraphPanel({
+    cwd: "/fake/repo",
+    theme: dummyTheme,
+    getGraphData: () => graphData,
+    getCommitDetail: (_cwd, hash) => [`commit ${hash}`],
+    requestRender: () => {},
+  });
+
+  panel.render(100);
+
+  // Filter down to 2 commits ("fix")
+  panel.setSearchQuery("fix");
+  assert.equal(panel.getFilteredData().commits.length, 2);
+  assert.equal(panel.getSelectedIndex(), 0);
+  assert.equal(panel.getSelectedCommit()?.shortHash, "bbb2222");
+
+  // Wheel down once -> index 1 (ccc3333)
+  panel.handleMouse({ type: "wheel", wheelDelta: 1, x: 5, y: 5 } as unknown as TuiMouseEvent);
+  assert.equal(panel.getSelectedIndex(), 1);
+  assert.equal(panel.getSelectedCommit()?.shortHash, "ccc3333");
+
+  // Wheel down again -> must clamp to filtered length - 1 (still index 1, never index 2/3)
+  panel.handleMouse({ type: "wheel", wheelDelta: 1, x: 5, y: 5 } as unknown as TuiMouseEvent);
+  assert.equal(panel.getSelectedIndex(), 1);
+  assert.equal(panel.getSelectedCommit()?.shortHash, "ccc3333");
+
+  // Wheel up -> back to index 0 (bbb2222)
+  panel.handleMouse({ type: "wheel", wheelDelta: -1, x: 5, y: 5 } as unknown as TuiMouseEvent);
+  assert.equal(panel.getSelectedIndex(), 0);
+  assert.equal(panel.getSelectedCommit()?.shortHash, "bbb2222");
+});

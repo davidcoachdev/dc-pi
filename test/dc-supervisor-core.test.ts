@@ -114,3 +114,75 @@ test("DcSupervisorWatchdog - Detección de sesiones colgadas (hung) e inactivida
   dcSupervisorBus.off("session:hung", onHung);
   watchdog.stop();
 });
+
+test("DcSupervisorWatchdog - hungThresholdMs sigue siendo alcanzable tras ticks periódicos que cruzan idleThresholdMs", async () => {
+  const registry = new DcSessionRegistry();
+  const watchdog = new DcSupervisorWatchdog(registry, {
+    checkIntervalMs: 10_000,
+    idleThresholdMs: 60_000,
+    hungThresholdMs: 180_000,
+  });
+
+  const baseTime = 1_700_000_000_000;
+  registry.upsertSession({
+    sessionId: "sess-periodic-hung",
+    cwd: "/home/dc-studio/dc-lab/dc-pi",
+    state: "busy",
+    lastActivityAt: baseTime,
+    startedAt: baseTime,
+  });
+
+  const hungEvents: string[] = [];
+  const onHung = (ev: { sessionId: string }) => {
+    hungEvents.push(ev.sessionId);
+  };
+  dcSupervisorBus.on("session:hung", onHung);
+
+  try {
+    // Simular ticks periódicos cada 10s desde 10s hasta 170s (cruzando idleThresholdMs=60s)
+    for (let elapsed = 10_000; elapsed < 180_000; elapsed += 10_000) {
+      const alerts = await watchdog.evaluateSessions(baseTime + elapsed);
+      assert.equal(alerts.length, 0, `No debe disparar hung a los ${elapsed}ms`);
+    }
+
+    // Al alcanzar 180s (hungThresholdMs), la sesión DEBE detectarse como 'hung'
+    const finalAlerts = await watchdog.evaluateSessions(baseTime + 180_000);
+    assert.equal(finalAlerts.length, 1);
+    assert.equal(finalAlerts[0]!.sessionId, "sess-periodic-hung");
+    assert.equal(finalAlerts[0]!.lastState, "busy");
+    assert.equal(finalAlerts[0]!.durationMs, 180_000);
+    assert.equal(registry.getSession("sess-periodic-hung")?.state, "hung");
+    assert.deepEqual(hungEvents, ["sess-periodic-hung"]);
+  } finally {
+    dcSupervisorBus.off("session:hung", onHung);
+    watchdog.stop();
+  }
+});
+
+test("DcSupervisorWatchdog - heartbeat explícito a idle evita falsos positivos de hung", async () => {
+  const registry = new DcSessionRegistry();
+  const watchdog = new DcSupervisorWatchdog(registry, {
+    idleThresholdMs: 60_000,
+    hungThresholdMs: 180_000,
+  });
+
+  const baseTime = 1_700_000_000_000;
+  registry.upsertSession({
+    sessionId: "sess-clean-idle",
+    cwd: "/home/dc-studio/dc-lab/dc-pi",
+    state: "busy",
+    lastActivityAt: baseTime,
+    startedAt: baseTime,
+  });
+
+  // Sesión pasa de busy a idle explícitamente mediante heartbeat al terminar turno
+  await watchdog.evaluateSessions(baseTime + 10_000);
+  watchdog.recordHeartbeat("sess-clean-idle", "idle", baseTime + 15_000);
+
+  // Pasado hungThresholdMs NO debe disparar hung porque finalizó limpiamente
+  const alerts = await watchdog.evaluateSessions(baseTime + 250_000);
+  assert.equal(alerts.length, 0);
+  assert.equal(registry.getSession("sess-clean-idle")?.state, "idle");
+
+  watchdog.stop();
+});

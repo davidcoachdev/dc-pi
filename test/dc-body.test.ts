@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import test from "node:test";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import {
@@ -8,6 +11,12 @@ import {
   hLineComp,
   shouldFrameBody,
 } from "../src/features/dc-body/index.ts";
+import {
+  invalidateBodyPrefsCache,
+  readBodyPrefs,
+  resolveBodyPrefsPath,
+  writeBodyPrefs,
+} from "../src/features/dc-body/core/dc-body-prefs.ts";
 import {
   BODY_FRAMED,
   FRAME,
@@ -234,5 +243,47 @@ test("dc-body and dc-sidebar-host coordinate layoutRoot[LAYOUT_NODE] without sto
   const backToNative2 = tui.layoutRoot[LAYOUT_NODE]();
   assert.equal(backToNative2.type, "vstack");
   assert.equal(backToNative2.entries[0].component, mockChatComp);
+});
+
+test("dc-body-prefs: caches preferences by resolved path, invalidates on write, and isolates across env changes", () => {
+  const tmpDirA = fs.mkdtempSync(path.join(os.tmpdir(), "dc-body-prefs-a-"));
+  const tmpDirB = fs.mkdtempSync(path.join(os.tmpdir(), "dc-body-prefs-b-"));
+  const prevEnv = process.env.PI_CODING_AGENT_DIR;
+
+  try {
+    invalidateBodyPrefsCache();
+    process.env.PI_CODING_AGENT_DIR = tmpDirA;
+    const pathA = resolveBodyPrefsPath();
+
+    writeBodyPrefs({ frame: false });
+    assert.equal(readBodyPrefs().frame, false);
+
+    // External disk overwrite does NOT trigger a re-read on every render frame (served from cache)
+    fs.writeFileSync(pathA, JSON.stringify({ frame: true }), "utf8");
+    assert.equal(readBodyPrefs().frame, false, "readBodyPrefs must serve cached value without re-reading disk");
+
+    // Switching env resolves a different cache key (test isolation)
+    process.env.PI_CODING_AGENT_DIR = tmpDirB;
+    assert.notEqual(resolveBodyPrefsPath(), pathA);
+    assert.equal(readBodyPrefs().frame, true, "New isolated env path should return default true");
+
+    // Writing updates cache immediately for the active path
+    writeBodyPrefs({ frame: false });
+    assert.equal(readBodyPrefs().frame, false);
+
+    // Explicit invalidation refreshes from disk
+    process.env.PI_CODING_AGENT_DIR = tmpDirA;
+    invalidateBodyPrefsCache(pathA);
+    assert.equal(readBodyPrefs().frame, true);
+  } finally {
+    invalidateBodyPrefsCache();
+    if (prevEnv !== undefined) {
+      process.env.PI_CODING_AGENT_DIR = prevEnv;
+    } else {
+      delete process.env.PI_CODING_AGENT_DIR;
+    }
+    fs.rmSync(tmpDirA, { recursive: true, force: true });
+    fs.rmSync(tmpDirB, { recursive: true, force: true });
+  }
 });
 

@@ -2610,10 +2610,20 @@ test("MÓDULO B: auditAccountForWorkshop sends ac40 and 400/401/403 fatal auth a
     saveFleetState(state, fleetPath);
 
     // 1. Cuentas con fallo fatal conocido registradas en KNOWN_FATAL_AUTH_ACCOUNTS
+    // Aislar globalThis.fetch para no depender del estado real de ac40 en el CLIProxy local (:8317/:8325)
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error("ECONNREFUSED simulated offline probe");
+    }) as typeof globalThis.fetch;
     KNOWN_FATAL_AUTH_ACCOUNTS.add("ac40");
-    const sentAc40 = await auditAccountForWorkshop("ac40", fleetPath);
+    let sentAc40 = false;
+    try {
+      sentAc40 = await auditAccountForWorkshop("ac40", fleetPath);
+    } finally {
+      globalThis.fetch = originalFetch;
+      KNOWN_FATAL_AUTH_ACCOUNTS.delete("ac40");
+    }
     assert.equal(sentAc40, true, "ac40 debe ser enviada a taller automáticamente");
-    KNOWN_FATAL_AUTH_ACCOUNTS.delete("ac40");
 
     const state1 = loadFleetState(fleetPath, customAccounts);
     assert.equal(state1.fleet["ac40"].status, "en_taller");

@@ -27,23 +27,29 @@ import {
 } from "./dc-taxi-quota.ts";
 import { getTaxiLedgerDb } from "./dc-taxi-ledger-db.ts";
 import { ensureDirectory, getDcTaxisPaths, getPiCodingAgentDir } from "../../../core/dc-paths.ts";
+import { isProcessAlive } from "../../../core/dc-process.ts";
 
-const LOCK_STALE_MS = 10_000;
-const LOCK_MAX_WAIT_MS = 15_000;
+export { isProcessAlive };
+
+const LOCK_STALE_MS = 5_000;
+const LOCK_MAX_WAIT_MS = 1_500;
+const LOCK_BACKOFF_MIN_MS = 5;
+const LOCK_BACKOFF_MAX_MS = 25;
 
 // Reentrancia dentro del mismo proceso: ruta resuelta -> profundidad de anidamiento
 const activeFleetLocks = new Map<string, number>();
 const SLEEP_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 
 function sleepSync(ms: number): void {
-  const duration = Math.max(0, Math.floor(ms));
+  const duration = Math.min(LOCK_BACKOFF_MAX_MS, Math.max(0, Math.floor(ms)));
   if (duration <= 0) return;
   Atomics.wait(SLEEP_WAIT_BUFFER, 0, 0, duration);
 }
 
 /**
- * Adquiere un lockfile exclusivo atómicamente con reintentos y backoff sincrónico.
- * Soporta romper stale locks (>10s o PID muerto) y reentrancia en el mismo proceso.
+ * Adquiere un lockfile exclusivo atómicamente con reintentos acotados y backoff corto.
+ * Soporta romper stale locks (>5s o PID muerto/inválido de inmediato) y reentrancia
+ * en el mismo proceso, acotando la espera síncrona total para nunca congelar el event loop.
  */
 function acquireFleetLock(lockPath: string): () => void {
   const resolved = path.resolve(lockPath);
@@ -104,13 +110,13 @@ function acquireFleetLock(lockPath: string): () => void {
         throw err;
       }
 
-      // El archivo lock ya existe. Comprobar si está stale o el PID murió
+      // El archivo lock ya existe. Comprobar de inmediato si está stale o el PID murió
       let isStale = false;
       try {
         const raw = fs.readFileSync(lockPath, "utf8");
         const parsed = JSON.parse(raw);
         const age = Date.now() - (typeof parsed.createdAt === "number" ? parsed.createdAt : 0);
-        const pidDead = typeof parsed.pid === "number" && !isProcessAlive(parsed.pid);
+        const pidDead = !isProcessAlive(parsed?.pid);
         if (age > LOCK_STALE_MS || pidDead) {
           isStale = true;
         }
@@ -137,12 +143,18 @@ function acquireFleetLock(lockPath: string): () => void {
         }
       }
 
-      if (Date.now() - startTime > LOCK_MAX_WAIT_MS) {
+      const elapsedMs = Date.now() - startTime;
+      const remainingMs = LOCK_MAX_WAIT_MS - elapsedMs;
+      if (remainingMs <= 0) {
         throw new Error(`Timeout waiting for fleet lock: ${lockPath}`);
       }
 
-      // Backoff sincrónico de 10 a 30ms
-      const backoffMs = Math.floor(Math.random() * 21) + 10;
+      // Backoff sincrónico corto y estrictamente acotado al presupuesto restante
+      const backoffRange = LOCK_BACKOFF_MAX_MS - LOCK_BACKOFF_MIN_MS + 1;
+      const backoffMs = Math.min(
+        remainingMs,
+        Math.floor(Math.random() * backoffRange) + LOCK_BACKOFF_MIN_MS,
+      );
       sleepSync(backoffMs);
     }
   }
@@ -160,41 +172,6 @@ export function withFleetLock<T>(fleetPath: string, fn: () => T): T {
   } finally {
     unlock();
   }
-}
-
-/**
- * Comprueba si un proceso sigue vivo en el sistema operativo sin enviarle una señal destructiva.
- * En Linux inspecciona /proc/<pid>/stat para descartar procesos en estado Zombie ('Z') o Dead ('X').
- */
-export function isProcessAlive(pid: number): boolean {
-  if (!pid || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-  } catch (err: unknown) {
-    const error = err as NodeJS.ErrnoException;
-    return error.code === "EPERM";
-  }
-
-  // En Linux, comprobar si el kernel lo mantiene como Zombie ('Z')
-  if (process.platform === "linux") {
-    try {
-      const statPath = `/proc/${pid}/stat`;
-      if (fs.existsSync(statPath)) {
-        const statRaw = fs.readFileSync(statPath, "utf8");
-        const lastParen = statRaw.lastIndexOf(")");
-        if (lastParen >= 0 && lastParen + 2 < statRaw.length) {
-          const stateChar = statRaw.charAt(lastParen + 2);
-          if (stateChar === "Z" || stateChar === "X") {
-            return false;
-          }
-        }
-      }
-    } catch {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 export interface ActivePiProcessInfo {

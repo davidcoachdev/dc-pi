@@ -81,17 +81,19 @@ export function scanDirectory(
       const relPath = path.relative(basePath, fullPath);
 
       if (entry.isDirectory()) {
-        let itemCount = 0;
-        try {
-          const subEntries = fs.readdirSync(fullPath, { withFileTypes: true });
-          itemCount = subEntries.filter(
-            (e) => !DEFAULT_IGNORED.has(e.name) && !e.name.startsWith(".git") && !e.name.endsWith("~")
-          ).length;
-        } catch {
-          itemCount = 0;
+        const children = scanDirectory(fullPath, basePath, maxDepth, currentDepth + 1);
+        let itemCount = children.length;
+        if (currentDepth >= maxDepth) {
+          try {
+            const subEntries = fs.readdirSync(fullPath, { withFileTypes: true });
+            itemCount = subEntries.filter(
+              (e) => !DEFAULT_IGNORED.has(e.name) && !e.name.startsWith(".git") && !e.name.endsWith("~")
+            ).length;
+          } catch {
+            itemCount = 0;
+          }
         }
 
-        const children = scanDirectory(fullPath, basePath, maxDepth, currentDepth + 1);
         nodes.push({
           name: entry.name,
           relPath,
@@ -194,6 +196,8 @@ export function getFileGlyph(name: string, isDir: boolean, expanded: boolean): s
   }
 }
 
+export const TREE_CACHE_TTL_MS = 5000;
+
 /**
  * Componente interactivo de Árbol de Proyecto para la pestaña TREE.
  */
@@ -202,6 +206,9 @@ export class DcProjectTreeCard implements Component {
   private expandedDirs: Set<string> = new Set(["src", "src/features", "test"]);
   private gitStatusMap: Map<string, "M" | "?" | "A" | "D" | "R"> = new Map();
   private lastGitCheck = 0;
+  private cachedTreeNodes: TreeNode[] | null = null;
+  private lastTreeScan = 0;
+  private disposed = false;
   private visibleRows: TreeRow[] = [];
   private theme?: Pick<Theme, "fg" | "bg" | "bold">;
   private requestRender?: () => void;
@@ -213,17 +220,40 @@ export class DcProjectTreeCard implements Component {
     this.refreshGitStatus();
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    this.cachedTreeNodes = null;
+    this.lastTreeScan = 0;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.cachedTreeNodes = null;
+    this.lastTreeScan = 0;
+    this.visibleRows = [];
+  }
 
   refreshGitStatus(): void {
+    if (this.disposed) return;
     const now = Date.now();
     if (now - this.lastGitCheck > 3000) {
       this.lastGitCheck = now;
       void getGitStatusMap(this.projectRoot).then((map) => {
+        if (this.disposed) return;
         this.gitStatusMap = map;
         this.requestRender?.();
       });
     }
+  }
+
+  private getCachedTreeNodes(): TreeNode[] {
+    const now = Date.now();
+    if (this.cachedTreeNodes !== null && now - this.lastTreeScan < TREE_CACHE_TTL_MS) {
+      return this.cachedTreeNodes;
+    }
+    this.lastTreeScan = now;
+    this.cachedTreeNodes = scanDirectory(this.projectRoot, this.projectRoot, 3);
+    return this.cachedTreeNodes;
   }
 
   toggleDir(relPath: string): void {
@@ -287,7 +317,7 @@ export class DcProjectTreeCard implements Component {
     };
 
     this.refreshGitStatus();
-    const treeNodes = scanDirectory(this.projectRoot, this.projectRoot, 3);
+    const treeNodes = this.getCachedTreeNodes();
     const flattened = this.flattenTree(treeNodes);
 
     const safeW = Math.max(20, width);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getMcpServersInfo } from "../src/features/dc-sidebar/providers/dc-mcp-provider.ts";
+import { getMcpServersInfo, clearMcpServersInfoCache } from "../src/features/dc-sidebar/providers/dc-mcp-provider.ts";
 
 test("getMcpServersInfo reads real or default MCP configuration", () => {
   const info = getMcpServersInfo();
@@ -51,4 +51,32 @@ test("getMcpServersInfo parses project overrides and disabled servers", () => {
   assert.equal(disabledServer.disabled, true);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("getMcpServersInfo caches repeated calls per cwd and updates on forceRefresh", () => {
+  clearMcpServersInfoCache();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-mcp-cache-"));
+
+  try {
+    const first = getMcpServersInfo(tmpDir);
+    const second = getMcpServersInfo(tmpDir);
+    assert.equal(second, first, "Repeated calls within TTL must return cached McpInfoResult reference");
+
+    // Adding a project mcp.json is picked up immediately when forceRefresh=true
+    fs.writeFileSync(
+      path.join(tmpDir, "mcp.json"),
+      JSON.stringify({ mcpServers: { cachedProbe: { command: "node" } } }),
+      "utf8",
+    );
+
+    const stillCached = getMcpServersInfo(tmpDir);
+    assert.equal(stillCached, first, "Within TTL without forceRefresh must stay cached");
+
+    const refreshed = getMcpServersInfo(tmpDir, true);
+    assert.notEqual(refreshed, first);
+    assert.ok(refreshed.servers.some((s) => s.name === "cachedProbe"));
+  } finally {
+    clearMcpServersInfoCache();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

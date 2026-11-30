@@ -13,6 +13,12 @@ import {
   renderCodeBlockBox,
   storeCodeBlock,
   getStoredCodeBlock,
+  clearCodeStore,
+  clearRenderedBlockQueue,
+  codeBlockCollapseState,
+  takeRenderedBlock,
+  MAX_CODE_BLOCK_COLLAPSE_ENTRIES,
+  resolveStableCodeBlockId,
   createAgentResultRenderer,
   installErrorBoxPatch,
   dcMarkdownExtension,
@@ -190,4 +196,85 @@ test("dcMarkdownExtension registers only single command /dc-markdown", async () 
   await handler("on", mockCtx);
   assert.equal(isCodeBoxEnabled(), true);
   assert.ok(notifiedMsg.includes("activadas"));
+});
+
+test("renderCodeBlockBox preserves collapse state reliably across re-renders with deterministic block IDs", () => {
+  clearCodeStore();
+  clearRenderedBlockQueue();
+
+  const sampleCode = [
+    "const line1 = 1;",
+    "const line2 = 2;",
+    "const line3 = 3;",
+    "const line4 = 4;",
+    "const line5 = 5;",
+    "const line6 = 6;",
+  ].join("\n");
+
+  // Render 1: initially expanded (▲) with all 6 lines
+  const expanded1 = renderCodeBlockBox({
+    text: sampleCode,
+    lang: "ts",
+    width: 60,
+    indent: "  ",
+  });
+  const id1 = takeRenderedBlock();
+  assert.ok(id1 !== undefined);
+  assert.ok(expanded1[0]!.includes("▲"), "Initially expanded header must show ▲");
+  assert.ok(expanded1.some((l) => l.includes("const line6 = 6;")));
+
+  // Simulate user click on ▲ -> collapse
+  codeBlockCollapseState.set(id1!, true);
+
+  // Render 2: re-render same block must keep same ID and render collapsed (▼)
+  const collapsed = renderCodeBlockBox({
+    text: sampleCode,
+    lang: "ts",
+    width: 60,
+    indent: "  ",
+  });
+  const id2 = takeRenderedBlock();
+  assert.equal(id2, id1, "Stable ID must persist across re-renders");
+  assert.ok(collapsed[0]!.includes("▼"), "Collapsed header must show ▼");
+  assert.ok(!collapsed.some((l) => l.includes("const line6 = 6;")), "Collapsed block must hide lines beyond preview");
+  assert.ok(collapsed.some((l) => l.includes("3 líneas más")));
+
+  // Simulate user click on ▼ -> expand again
+  codeBlockCollapseState.set(id2!, false);
+  const expanded2 = renderCodeBlockBox({
+    text: sampleCode,
+    lang: "ts",
+    width: 60,
+    indent: "  ",
+  });
+  const id3 = takeRenderedBlock();
+  assert.equal(id3, id1);
+  assert.ok(expanded2[0]!.includes("▲"), "Re-expanded header must show ▲");
+  assert.ok(expanded2.some((l) => l.includes("const line6 = 6;")));
+});
+
+test("codeBlockCollapseState enforces LRU cap and never grows unbounded", () => {
+  clearCodeStore();
+  clearRenderedBlockQueue();
+
+  const totalBlocks = MAX_CODE_BLOCK_COLLAPSE_ENTRIES + 35;
+  const firstId = resolveStableCodeBlockId("unique-block-0", "ts");
+  codeBlockCollapseState.set(firstId, true);
+
+  for (let i = 1; i < totalBlocks; i++) {
+    const id = resolveStableCodeBlockId(`unique-block-${i}`, "ts");
+    codeBlockCollapseState.set(id, true);
+  }
+  // Trigger one more resolution to ensure eviction pass runs after final set
+  resolveStableCodeBlockId(`unique-block-${totalBlocks}`, "ts");
+
+  assert.ok(
+    codeBlockCollapseState.size <= MAX_CODE_BLOCK_COLLAPSE_ENTRIES,
+    `codeBlockCollapseState size (${codeBlockCollapseState.size}) must be <= ${MAX_CODE_BLOCK_COLLAPSE_ENTRIES}`,
+  );
+  assert.equal(
+    codeBlockCollapseState.has(firstId),
+    false,
+    "Oldest collapse state entry should have been evicted by LRU cap",
+  );
 });

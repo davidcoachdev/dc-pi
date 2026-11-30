@@ -43,10 +43,16 @@ export type ConflictResolverExecCommand = (
   options: { cwd: string; env?: NodeJS.ProcessEnv; timeout?: number },
 ) => Promise<{ stdout: string; stderr: string }>;
 
+export const DEFAULT_PI_RESOLVER_MAX_OUTPUT_BYTES = 64 * 1024;
+
 export interface ConflictResolverPiSpawnResult {
   exitCode: number;
   timedOut?: boolean;
   error?: string;
+  stdout?: string;
+  stderr?: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
 }
 
 export type ConflictResolverPiSpawner = (params: {
@@ -99,40 +105,122 @@ const defaultExecCommand: ConflictResolverExecCommand = async (file, args, optio
   };
 };
 
-const defaultSpawnPi: ConflictResolverPiSpawner = ({ cwd, args, env, timeoutMs }) =>
-  new Promise((resolve) => {
+function createBoundedStreamAccumulator(maxBytes: number): {
+  append: (chunk: Buffer | string) => void;
+  getValue: () => string;
+  isTruncated: () => boolean;
+} {
+  const limit = Math.max(0, Math.floor(maxBytes));
+  let buffer = "";
+  let byteLength = 0;
+  let truncated = false;
+
+  return {
+    append(chunk: Buffer | string) {
+      if (truncated || byteLength >= limit) {
+        truncated = true;
+        return;
+      }
+      const str = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const chunkBytes = Buffer.byteLength(str, "utf8");
+      if (byteLength + chunkBytes <= limit) {
+        buffer += str;
+        byteLength += chunkBytes;
+      } else {
+        const remaining = limit - byteLength;
+        if (remaining > 0) {
+          buffer += Buffer.from(str, "utf8").subarray(0, remaining).toString("utf8");
+          byteLength = limit;
+        }
+        truncated = true;
+      }
+    },
+    getValue: () => buffer,
+    isTruncated: () => truncated,
+  };
+}
+
+/**
+ * Ejecuta un subproceso drenando activamente `stdout` y `stderr` en acumuladores acotados
+ * para evitar deadlocks por saturación del buffer OS de pipes (64KB en Linux), con timer `.unref?.()`.
+ */
+export function spawnBoundedResolverCommand(
+  command: string,
+  args: string[],
+  options: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    maxOutputBytes?: number;
+  },
+): Promise<ConflictResolverPiSpawnResult> {
+  const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_PI_RESOLVER_MAX_OUTPUT_BYTES;
+
+  return new Promise((resolve) => {
     let settled = false;
+    const stdoutAcc = createBoundedStreamAccumulator(maxOutputBytes);
+    const stderrAcc = createBoundedStreamAccumulator(maxOutputBytes);
+    let timeoutHandle: NodeJS.Timeout | undefined;
+
     const finish = (res: ConflictResolverPiSpawnResult) => {
       if (settled) return;
       settled = true;
-      resolve(res);
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+        timeoutHandle = undefined;
+      }
+      resolve({
+        ...res,
+        stdout: stdoutAcc.getValue(),
+        stderr: stderrAcc.getValue(),
+        stdoutTruncated: stdoutAcc.isTruncated(),
+        stderrTruncated: stderrAcc.isTruncated(),
+      });
     };
 
-    const child = spawn("pi", args, {
-      cwd,
+    const child = spawn(command, args, {
+      cwd: options.cwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env,
+      env: options.env,
     });
 
-    const timeoutHandle = setTimeout(() => {
+    // Drenar activamente ambos streams para impedir bloqueos en pipe lleno
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdoutAcc.append(chunk);
+    });
+    child.stdout?.on("error", () => {
+      /* defensive */
+    });
+
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderrAcc.append(chunk);
+    });
+    child.stderr?.on("error", () => {
+      /* defensive */
+    });
+
+    timeoutHandle = setTimeout(() => {
       try {
         child.kill("SIGKILL");
       } catch {
         /* defensive */
       }
       finish({ exitCode: 1, timedOut: true, error: "Pi background resolver timeout" });
-    }, timeoutMs);
+    }, options.timeoutMs);
+    timeoutHandle.unref?.();
 
     child.on("close", (code) => {
-      clearTimeout(timeoutHandle);
       finish({ exitCode: typeof code === "number" ? code : 1 });
     });
 
     child.on("error", (err) => {
-      clearTimeout(timeoutHandle);
       finish({ exitCode: 1, error: err.message });
     });
   });
+}
+
+const defaultSpawnPi: ConflictResolverPiSpawner = ({ cwd, args, env, timeoutMs }) =>
+  spawnBoundedResolverCommand("pi", args, { cwd, env, timeoutMs });
 
 const defaultLeaseTaxi: ConflictResolverLeaseTaxi = ({ prNumber, sessionId, plate, baseModel, provider }) => {
   const leased = leaseTaxi({

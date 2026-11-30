@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, wri
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isProcessAlive } from "../../../core/dc-process.ts";
 
 /**
  * Event-driven live viewer for dc-mobile (S1–S4, S7).
@@ -126,19 +127,6 @@ const defaultExecFn: DcViewerExecFn = (file, args, options) =>
     timeout: options.timeout,
     stdio: ["ignore", "pipe", "ignore"],
   });
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code =
-      error && typeof error === "object" && "code" in error
-        ? (error as { code?: unknown }).code
-        : undefined;
-    return code === "EPERM";
-  }
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

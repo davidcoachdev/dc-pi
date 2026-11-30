@@ -46,15 +46,43 @@ async function checkGhBinary(): Promise<BinaryCheckStatus> {
   return cachedGhStatus;
 }
 
+const PROC_SCAN_TTL_MS = 2000;
+const HUB_PID_CACHE_TTL_MS = 2000;
+const ODD_TASKS_CACHE_TTL_MS = 2000;
+const MAX_ODD_TASKS_CACHE_ENTRIES = 8;
+
+interface CachedOddTasksEntry {
+  tasks: Array<{ id: string; status: string; title: string }>;
+  cachedAt: number;
+}
+
+const oddTasksCache = new Map<string, CachedOddTasksEntry>();
+
 function parseOddTasksFromWorktree(worktreePath: string, taskSlug?: string): Array<{ id: string; status: string; title: string }> {
+  const cacheKey = `${worktreePath}\0${taskSlug ?? ""}`;
+  const now = Date.now();
+  const cached = oddTasksCache.get(cacheKey);
+  if (cached && now - cached.cachedAt < ODD_TASKS_CACHE_TTL_MS) {
+    return cached.tasks;
+  }
+
   try {
     const tasksDir = path.join(worktreePath, "odd", "tasks");
-    if (!fs.existsSync(tasksDir)) return [];
+    if (!fs.existsSync(tasksDir)) {
+      oddTasksCache.set(cacheKey, { tasks: [], cachedAt: now });
+      return [];
+    }
     const files = fs.readdirSync(tasksDir).filter(f => f.endsWith(".md"));
     const targetFile = taskSlug ? `${taskSlug}.md` : files[0];
-    if (!targetFile) return [];
+    if (!targetFile) {
+      oddTasksCache.set(cacheKey, { tasks: [], cachedAt: now });
+      return [];
+    }
     const fullPath = path.join(tasksDir, targetFile);
-    if (!fs.existsSync(fullPath)) return [];
+    if (!fs.existsSync(fullPath)) {
+      oddTasksCache.set(cacheKey, { tasks: [], cachedAt: now });
+      return [];
+    }
 
     const content = fs.readFileSync(fullPath, "utf8");
     const tasks: Array<{ id: string; status: string; title: string }> = [];
@@ -70,6 +98,13 @@ function parseOddTasksFromWorktree(worktreePath: string, taskSlug?: string): Arr
         tasks.push({ id: match[2], status, title: match[3] });
       }
     }
+    if (!oddTasksCache.has(cacheKey) && oddTasksCache.size >= MAX_ODD_TASKS_CACHE_ENTRIES) {
+      const oldestKey = oddTasksCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        oddTasksCache.delete(oldestKey);
+      }
+    }
+    oddTasksCache.set(cacheKey, { tasks, cachedAt: now });
     return tasks;
   } catch {
     return [];
@@ -88,10 +123,13 @@ const CARD_PADDING_X = 1;
 const CARD_CONTENT_X_OFFSET = 1 + CARD_PADDING_X; // borde izquierdo '║' + paddingX
 
 class SubTabsBarWrapper implements Component {
-  constructor(
-    private readonly tabs: DcTabs,
-    private readonly xOffset: number = CARD_CONTENT_X_OFFSET,
-  ) {}
+  private readonly tabs: DcTabs;
+  private readonly xOffset: number;
+
+  constructor(tabs: DcTabs, xOffset: number = CARD_CONTENT_X_OFFSET) {
+    this.tabs = tabs;
+    this.xOffset = xOffset;
+  }
 
   render(width: number): string[] {
     return this.tabs.render(width);
@@ -130,6 +168,12 @@ export class DcSuperAgentsSidebarCard implements Component {
   private activeSubTab: string;
   private readonly tabsComponent: DcTabs;
   private readonly tabsBar: SubTabsBarWrapper;
+  private disposed = false;
+  private readonly disposers: Array<() => void> = [];
+  private readonly pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+  private cachedRunningLabs: ReturnType<typeof scanRunningPiProcesses> = [];
+  private lastProcScanAt = 0;
+  private cachedHubStatus: { running: boolean; pid?: number; checkedAt: number } | null = null;
 
   constructor(requestRender?: () => void, registry: DcSuperAgentRegistry = dcSuperAgentRegistry) {
     this.requestRender = requestRender;
@@ -162,18 +206,95 @@ export class DcSuperAgentsSidebarCard implements Component {
     });
     this.tabsBar = new SubTabsBarWrapper(this.tabsComponent, CARD_CONTENT_X_OFFSET);
 
-    void checkGhBinary().then(() => this.requestRender?.());
+    void checkGhBinary().then(() => {
+      if (!this.disposed) this.requestRender?.();
+    });
 
     const onUpdate = () => {
+      if (this.disposed) return;
       this.syncSubTabs();
       this.requestRender?.();
     };
-    dcSupervisorBus.on("session:discovered", onUpdate);
-    dcSupervisorBus.on("session:state_changed", onUpdate);
-    dcSupervisorBus.on("session:hung", onUpdate);
-    dcSupervisorBus.on("session:terminated", onUpdate);
-    this.registry.on("agent_registered", onUpdate);
-    this.registry.on("agent_unregistered", onUpdate);
+    const supervisorEvents = [
+      "session:discovered",
+      "session:state_changed",
+      "session:hung",
+      "session:terminated",
+    ] as const;
+    for (const eventName of supervisorEvents) {
+      dcSupervisorBus.on(eventName, onUpdate);
+      this.disposers.push(() => dcSupervisorBus.off(eventName, onUpdate));
+    }
+    const registryEvents = ["agent_registered", "agent_unregistered"] as const;
+    for (const eventName of registryEvents) {
+      this.registry.on(eventName, onUpdate);
+      this.disposers.push(() => this.registry.off(eventName, onUpdate));
+    }
+  }
+
+  private scheduleTimer(fn: () => void, ms: number): void {
+    if (this.disposed) return;
+    const timer = setTimeout(() => {
+      this.pendingTimers.delete(timer);
+      if (!this.disposed) {
+        fn();
+      }
+    }, ms);
+    timer.unref?.();
+    this.pendingTimers.add(timer);
+  }
+
+  private getCachedRunningLabs(force = false): ReturnType<typeof scanRunningPiProcesses> {
+    const now = Date.now();
+    if (!force && this.lastProcScanAt > 0 && now - this.lastProcScanAt < PROC_SCAN_TTL_MS) {
+      return this.cachedRunningLabs;
+    }
+    this.lastProcScanAt = now;
+    try {
+      this.cachedRunningLabs = scanRunningPiProcesses();
+    } catch {
+      this.cachedRunningLabs = [];
+    }
+    return this.cachedRunningLabs;
+  }
+
+  private getCachedHubStatus(force = false): { running: boolean; pid?: number } {
+    const now = Date.now();
+    if (!force && this.cachedHubStatus && now - this.cachedHubStatus.checkedAt < HUB_PID_CACHE_TTL_MS) {
+      return { running: this.cachedHubStatus.running, pid: this.cachedHubStatus.pid };
+    }
+    const { pidPath } = getCanonicalDcSupervisorPaths();
+    let running = false;
+    let pid: number | undefined;
+    if (fs.existsSync(pidPath)) {
+      try {
+        const raw = fs.readFileSync(pidPath, "utf-8").trim();
+        const p = parseInt(raw, 10);
+        if (!isNaN(p) && p > 0) {
+          process.kill(p, 0);
+          running = true;
+          pid = p;
+        }
+      } catch {}
+    }
+    this.cachedHubStatus = { running, pid, checkedAt: now };
+    return { running, pid };
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const cleanup of this.disposers.splice(0)) {
+      try {
+        cleanup();
+      } catch {
+        /* best-effort */
+      }
+    }
+    for (const timer of this.pendingTimers) {
+      clearTimeout(timer);
+    }
+    this.pendingTimers.clear();
   }
 
   private resolveDefaultSubTab(): string {
@@ -277,30 +398,21 @@ export class DcSuperAgentsSidebarCard implements Component {
     const gatewayStatusStr = isDaemonRunning ? greenBright("● ONLINE") : dim("○ INACTIVO");
     const tunnelStatusStr = isTunnelRunning ? greenBright("✓ GH TÚNEL") : dim("○ SIN TÚNEL");
 
-    const { pidPath } = getCanonicalDcSupervisorPaths();
-    let hubRunning = false;
-    let hubPid: number | undefined;
-    if (fs.existsSync(pidPath)) {
-      try {
-        const raw = fs.readFileSync(pidPath, "utf-8").trim();
-        const p = parseInt(raw, 10);
-        if (!isNaN(p)) {
-          process.kill(p, 0);
-          hubRunning = true;
-          hubPid = p;
-        }
-      } catch {}
-    }
+    const hubStatus = this.getCachedHubStatus();
+    const hubRunning = hubStatus.running;
+    const hubPid = hubStatus.pid;
 
     const triggerCheckIssues = () => {
       const ctx = getSidebarContext();
       if (ctx) {
-        setTimeout(async () => {
-          try {
-            const currentCtx = getSidebarContext() || ctx;
-            const pi = (globalThis as any)[Symbol.for("dc.sidebar.pi")] || (currentCtx as any).pi || currentCtx;
-            await checkPendingIssues(pi, currentCtx);
-          } catch {}
+        this.scheduleTimer(() => {
+          void (async () => {
+            try {
+              const currentCtx = getSidebarContext() || ctx;
+              const pi = (globalThis as any)[Symbol.for("dc.sidebar.pi")] || (currentCtx as any).pi || currentCtx;
+              await checkPendingIssues(pi, currentCtx);
+            } catch {}
+          })();
         }, 50);
       }
     };
@@ -327,7 +439,11 @@ export class DcSuperAgentsSidebarCard implements Component {
           `${bloodBright("[ ↻ ]")} `,
           () => {
             cachedGhStatus = null;
-            void checkGhBinary().then(() => this.requestRender?.());
+            this.cachedHubStatus = null;
+            this.lastProcScanAt = 0;
+            void checkGhBinary().then(() => {
+              if (!this.disposed) this.requestRender?.();
+            });
             this.requestRender?.();
           }
         )
@@ -355,7 +471,11 @@ export class DcSuperAgentsSidebarCard implements Component {
           `  ${bloodSoft(bold("Daemon Hub:"))} ${hubStatusBadge}`,
           hubRunning ? `${greenBright("[Listo]")} ` : `${bloodBright("[Iniciar ▶]")} `,
           () => {
-            void this.launcher.ensureDaemonRunning().then(() => this.requestRender?.());
+            this.cachedHubStatus = null;
+            void this.launcher.ensureDaemonRunning().then(() => {
+              this.cachedHubStatus = null;
+              if (!this.disposed) this.requestRender?.();
+            });
           }
         )
       );
@@ -417,7 +537,7 @@ export class DcSuperAgentsSidebarCard implements Component {
             `${bloodBright("[Detener]")} `,
             () => {
               void dcControlDaemonManager.stop().then(() => {
-                this.requestRender?.();
+                if (!this.disposed) this.requestRender?.();
                 dcSupervisorBus.emit("session:state_changed", null as any, null as any);
               });
             }
@@ -431,9 +551,9 @@ export class DcSuperAgentsSidebarCard implements Component {
               const ctx = getSidebarContext();
               void dcControlDaemonManager.stop().then(async () => {
                 await dcControlDaemonManager.start(ctx);
-                this.requestRender?.();
+                if (!this.disposed) this.requestRender?.();
                 dcSupervisorBus.emit("session:state_changed", null as any, null as any);
-                setTimeout(() => this.requestRender?.(), 1000);
+                this.scheduleTimer(() => this.requestRender?.(), 1000);
               });
             }
           )
@@ -446,9 +566,9 @@ export class DcSuperAgentsSidebarCard implements Component {
             () => {
               const ctx = getSidebarContext();
               void dcControlDaemonManager.start(ctx).then(() => {
-                this.requestRender?.();
+                if (!this.disposed) this.requestRender?.();
                 dcSupervisorBus.emit("session:state_changed", null as any, null as any);
-                setTimeout(() => this.requestRender?.(), 1000);
+                this.scheduleTimer(() => this.requestRender?.(), 1000);
               });
             }
           )
@@ -582,15 +702,19 @@ export class DcSuperAgentsSidebarCard implements Component {
             }
           }
 
-          // Labs supervisados en vivo
-          const runningLabs = scanRunningPiProcesses();
+          // Labs supervisados en vivo (snapshot cacheado por TTL)
+          const runningLabs = this.getCachedRunningLabs();
           rows.push(
             new DcJustifiedRow(
               `  ${dim("Labs supervisados:")}`,
               `${bloodBright(`${runningLabs.length} vivos`)}  ${bloodBright("[ ↻ ]")} `,
               () => {
                 cachedGhStatus = null;
-                void checkGhBinary().then(() => this.requestRender?.());
+                this.lastProcScanAt = 0;
+                this.cachedHubStatus = null;
+                void checkGhBinary().then(() => {
+                  if (!this.disposed) this.requestRender?.();
+                });
                 this.requestRender?.();
               }
             )

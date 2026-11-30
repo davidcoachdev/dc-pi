@@ -83,8 +83,74 @@ test("DcWorktreeManager creates, symlinks and cleanly disposes a real Git worktr
   assert.equal(handle.isCleanedUp, true);
   assert.equal(fs.existsSync(customWorktreeDir), false);
 
+  // 5. S7: Validar que la rama temporal fue eliminada y master sigue intacta
+  const branchesAfterDispose = execFileSync(
+    "git",
+    ["-C", repoRoot, "branch", "--list"],
+    { encoding: "utf8" },
+  );
+  assert.equal(branchesAfterDispose.includes("feat/fix-auth-token-taskuuid"), false);
+  assert.equal(branchesAfterDispose.includes("master"), true);
+
   // Limpiar directorio temporal
   fs.rmSync(tempDir, { recursive: true, force: true });
+});
+
+test("S7: removeWorktree cleans up temporary task branch and never deletes main or master", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-worktree-branch-cleanup-"));
+  const repoRoot = path.join(tempDir, "repo");
+  fs.mkdirSync(repoRoot, { recursive: true });
+
+  execFileSync("git", ["init", "-b", "main", repoRoot], { stdio: "ignore" });
+  execFileSync("git", ["-C", repoRoot, "config", "user.name", "Tester"], { stdio: "ignore" });
+  execFileSync("git", ["-C", repoRoot, "config", "user.email", "tester@test.local"], { stdio: "ignore" });
+  fs.writeFileSync(path.join(repoRoot, "README.md"), "# Branch Cleanup\n", "utf8");
+  execFileSync("git", ["-C", repoRoot, "add", "README.md"], { stdio: "ignore" });
+  execFileSync("git", ["-C", repoRoot, "commit", "-m", "init"], { stdio: "ignore" });
+  execFileSync("git", ["-C", repoRoot, "branch", "master"], { stdio: "ignore" });
+
+  const manager = new DcWorktreeManager();
+  const customWorktreeDir = path.join(tempDir, "wt-branch-test");
+
+  try {
+    const handle = await manager.createForTask({
+      repoRoot,
+      taskId: "abc12345",
+      taskSlug: "temp-cleanup",
+      baseBranch: "main",
+      customWorktreeDir,
+      useSymlinkNodeModules: false,
+    });
+
+    const beforeBranches = execFileSync("git", ["-C", repoRoot, "branch", "--list", handle.branchName], {
+      encoding: "utf8",
+    }).trim();
+    assert.ok(beforeBranches.includes(handle.branchName));
+
+    // Llamar removeWorktree directamente (sin pasar branchName) debe limpiar la rama rastreada
+    await manager.removeWorktree(repoRoot, customWorktreeDir);
+
+    assert.equal(fs.existsSync(customWorktreeDir), false);
+    const afterBranches = execFileSync("git", ["-C", repoRoot, "branch", "--list", handle.branchName], {
+      encoding: "utf8",
+    }).trim();
+    assert.equal(afterBranches, "", "temporary branch must be deleted on removeWorktree");
+
+    // Intentar pasar explícitamente 'main' o 'master' JAMÁS debe borrarlas
+    await manager.removeWorktree(repoRoot, path.join(tempDir, "nonexistent-1"), "main");
+    await manager.removeWorktree(repoRoot, path.join(tempDir, "nonexistent-2"), "master");
+
+    const remainingMain = execFileSync("git", ["-C", repoRoot, "branch", "--list", "main"], {
+      encoding: "utf8",
+    }).trim();
+    const remainingMaster = execFileSync("git", ["-C", repoRoot, "branch", "--list", "master"], {
+      encoding: "utf8",
+    }).trim();
+    assert.ok(remainingMain.includes("main"), "main branch must never be deleted");
+    assert.ok(remainingMaster.includes("master"), "master branch must never be deleted");
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("S8: assertValidGitRef accepts safe refs and rejects option injection and illegal ref syntax", () => {

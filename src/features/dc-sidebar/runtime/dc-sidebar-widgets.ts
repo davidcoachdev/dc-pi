@@ -4,10 +4,19 @@ import { isRailActive } from "./dc-sidebar-host.ts";
 import { restyleCard } from "../views/dc-sidebar-restyle.ts";
 
 export const WIDGET_PATCHED = Symbol.for("dc.sidebar.widget-patched");
+export const WIDGET_WRAPPED = Symbol.for("dc.sidebar.widget.wrapped");
 export const G_WIDGET_HOST = Symbol.for("dc.sidebar.widget-host");
 export const G_DC_WIDGET_WRAPPER = Symbol.for("dc.sidebar.dc-widget-wrapper");
 const WIDGET_WRAPPED_REV = Symbol.for("dc.sidebar.widget-wrapped-rev");
 const MODULE_REV = 2;
+
+interface WrappedWidgetEntry {
+  wrapper: Component;
+  tui: unknown;
+  widgetKey?: string;
+}
+
+const wrappedWidgetMap = new WeakMap<Component, WrappedWidgetEntry>();
 
 export function isSidebarWidget(k: string): boolean {
   return /todo|agent|change|anchor|doctor|dev-binary/i.test(k);
@@ -21,20 +30,40 @@ export function isSidebarWidget(k: string): boolean {
  * 2. Si el sidebar está OCULTO (/dc-sidebar hide o ancho < 140):
  *    - El widget del Todo/Agentes SÍ se renderiza en la parte superior del input (aboveEditor en el dock,
  *      entre el chat transcript y el prompt input), con el marco y estilo de DcWindow.
+ *
+ * Blindado con `Symbol.for("dc.sidebar.widget.wrapped")` + `WeakMap` (Dir #8)
+ * para impedir doble/triple envoltura y preservar identidad estable entre renders.
  */
 export function dcWidget(tui: unknown, comp: Component, widgetKey?: string): Component {
   if (!comp || typeof comp.render !== "function") return comp;
-  const orig = comp.render.bind(comp);
 
-  return {
+  const existing = wrappedWidgetMap.get(comp);
+  if (existing) {
+    if (tui !== undefined) existing.tui = tui;
+    if (widgetKey !== undefined) existing.widgetKey = widgetKey;
+    return existing.wrapper;
+  }
+
+  if ((comp as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED] === true) {
+    return comp;
+  }
+
+  const orig = comp.render.bind(comp);
+  const entry: WrappedWidgetEntry = {
+    wrapper: comp,
+    tui,
+    widgetKey,
+  };
+
+  const wrapper = {
     ...(comp as object),
     render: (width: number): string[] => {
       try {
-        const railVisible = isRailActive(tui);
+        const railVisible = isRailActive(entry.tui);
 
         // Si el sidebar está visible, NO renderizarlo en el body/dock
         if (railVisible) {
-          if (widgetKey && isSidebarWidget(widgetKey)) {
+          if (entry.widgetKey && isSidebarWidget(entry.widgetKey)) {
             return [];
           }
         }
@@ -43,7 +72,7 @@ export function dcWidget(tui: unknown, comp: Component, widgetKey?: string): Com
         const lines = orig(width);
         if (!lines || lines.length === 0) return [];
 
-        const effectiveTui = (tui as TUI) || (globalThis as any)[Symbol.for("dc.sidebar.tui-ref")];
+        const effectiveTui = (entry.tui as TUI) || (globalThis as any)[Symbol.for("dc.sidebar.tui-ref")];
         return restyleCard(effectiveTui, lines, width);
       } catch {
         return [];
@@ -52,6 +81,14 @@ export function dcWidget(tui: unknown, comp: Component, widgetKey?: string): Com
     invalidate: (comp.invalidate ?? function () {}).bind(comp),
     handleMouse: (comp as any).handleMouse ? (event: any) => (comp as any).handleMouse(event) : undefined,
   } as unknown as Component;
+
+  (wrapper as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED] = true;
+  (wrapper as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED_REV] = MODULE_REV;
+  entry.wrapper = wrapper;
+
+  wrappedWidgetMap.set(comp, entry);
+  wrappedWidgetMap.set(wrapper, entry);
+  return wrapper;
 }
 
 /**
@@ -72,10 +109,11 @@ export function wrapMountedWidgets(): void {
     for (const map of [host.extensionWidgetsAbove, host.extensionWidgetsBelow]) {
       if (!map) continue;
       for (const [key, comp] of map) {
-        if (!comp || (comp as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED_REV] === MODULE_REV) continue;
-        (comp as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED_REV] = MODULE_REV;
+        if (!comp) continue;
         const wrapped = dcWidget(host.ui ?? tuiRef, comp, key);
-        map.set(key, wrapped);
+        if (wrapped !== comp) {
+          map.set(key, wrapped);
+        }
       }
     }
     host.ui?.requestRender?.();
@@ -115,11 +153,15 @@ export function patchExtensionWidgets(): void {
       let wrapped = content;
 
       if (typeof content === "function") {
-        const origFactory = content as (ui: unknown, theme: unknown) => Component;
-        wrapped = (ui: unknown, theme: unknown) => {
-          const comp = origFactory(ui, theme);
-          return dcWidget(ui, comp, key);
-        };
+        if ((content as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED] !== true) {
+          const origFactory = content as (ui: unknown, theme: unknown) => Component;
+          const wrappedFactory = (ui: unknown, theme: unknown) => {
+            const comp = origFactory(ui, theme);
+            return dcWidget(ui, comp, key);
+          };
+          (wrappedFactory as unknown as Record<symbol, unknown>)[WIDGET_WRAPPED] = true;
+          wrapped = wrappedFactory;
+        }
       } else if (content && typeof (content as Component).render === "function") {
         wrapped = dcWidget(undefined, content as Component, key);
       }

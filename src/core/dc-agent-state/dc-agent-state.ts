@@ -6,11 +6,13 @@ export type AgentState =
   | "thinking"    // pensando (agent_start, turn_start)
   | "writing"     // escribiendo / streaming de respuesta
   | "working"     // ejecutando tools (bash, read, etc.)
-  | "retying"     // reintentando tras error de tool
+  | "retying"     // reintentando tras error de tool (mantenido en la unión por compatibilidad con Record<AgentState, ...> externos)
   | "compacting"  // compactando historial de contexto
   | "prompting"   // pidiendo confirmación o input al usuario
   | "talking"     // reproduciendo voz (TTS activo)
   | "dormant";    // dormido tras inactividad
+
+export type AgentStateInput = AgentState | "retrying";
 
 export type StateListener = (state: AgentState, previousState: AgentState) => void;
 
@@ -58,23 +60,26 @@ export class AgentVisualStateStore {
     if (this.disposed) return;
     if (this.state === "idle" && this.idleTimeoutMs > 0) {
       this.idleTimer = setTimeout(() => {
+        this.idleTimer = undefined;
         if (!this.disposed && this.state === "idle") {
           this.setState("dormant");
         }
       }, this.idleTimeoutMs);
+      this.idleTimer.unref?.();
     }
   }
 
-  setState(newState: AgentState): void {
-    if (this.disposed || this.state === newState) return;
+  setState(newState: AgentStateInput): void {
+    const normalized: AgentState = newState === "retrying" ? "retying" : newState;
+    if (this.disposed || this.state === normalized) return;
     const prev = this.state;
-    this.state = newState;
+    this.state = normalized;
     this.resetTimers();
     this.scheduleIdleTimer();
 
     for (const listener of this.listeners) {
       try {
-        listener(newState, prev);
+        listener(normalized, prev);
       } catch {
         /* listener errors should not crash the store */
       }
@@ -111,8 +116,31 @@ export class AgentVisualStateStore {
 
   /**
    * Bind this store to official Pi lifecycle events.
+   * Re-activates the store if it was previously disposed so the singleton
+   * survives session_shutdown -> session_start cycles cleanly.
    */
   bind(pi: ExtensionAPI): () => void {
+    if (this.disposed) {
+      this.disposed = false;
+      this.toolsRunning = 0;
+      this.busy = false;
+      this.resetTimers();
+      this.state = "idle";
+      this.scheduleIdleTimer();
+    }
+
+    const onSessionStart = () => {
+      this.disposed = false;
+      this.toolsRunning = 0;
+      this.busy = false;
+      this.resetTimers();
+      if (this.state !== "idle") {
+        this.setState("idle");
+      } else {
+        this.scheduleIdleTimer();
+      }
+    };
+
     const onAgentStart = () => {
       this.busy = true;
       if (this.state === "dormant" || this.state === "idle") {
@@ -154,10 +182,13 @@ export class AgentVisualStateStore {
         this.setState("retying");
         if (this.errorTimer) clearTimeout(this.errorTimer);
         this.errorTimer = setTimeout(() => {
+          this.errorTimer = undefined;
+          if (this.disposed) return;
           if (this.toolsRunning > 0) this.setState("working");
           else if (this.busy) this.setState("thinking");
           else this.setState("idle");
         }, this.errorFlashMs);
+        this.errorTimer.unref?.();
       } else if (this.toolsRunning === 0) {
         this.setState(this.busy ? "thinking" : "idle");
       }
@@ -177,6 +208,7 @@ export class AgentVisualStateStore {
         if (this.busy) this.setState("thinking");
         else this.setState("idle");
       }, this.errorFlashMs);
+      this.compactErrorTimer.unref?.();
     };
 
     const onAgentSettled = () => {
@@ -189,7 +221,14 @@ export class AgentVisualStateStore {
     };
 
     const onSessionShutdown = () => {
-      this.dispose();
+      // Limpiar timers y resetear estado sin desactivar permanentemente el singleton
+      this.toolsRunning = 0;
+      this.busy = false;
+      this.resetTimers();
+      if (!this.disposed && this.state !== "idle") {
+        this.setState("idle");
+        this.resetTimers();
+      }
     };
 
     const onUiPromptStart = () => {
@@ -202,6 +241,7 @@ export class AgentVisualStateStore {
       else this.setState("idle");
     };
 
+    pi.on("session_start", onSessionStart);
     pi.on("agent_start", onAgentStart);
     pi.on("turn_start", onTurnStart);
     pi.on("message_start", onMessageStart as any);

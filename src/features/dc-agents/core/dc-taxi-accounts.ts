@@ -88,19 +88,23 @@ export function discoverCpamAccounts(
   );
 }
 
-/** Cuentas VIP reservadas exclusivamente para el orquestador bajo selección manual (cc1..cc4, uc01, asiento...) */
+/** Cuentas VIP reservadas exclusivamente para el orquestador bajo selección manual (cc1..cc4, uc01..uc05, zerolimit...) */
 export const DEFAULT_VIP_ACCOUNTS: readonly string[] = [
   "cc1",
   "cc2",
   "cc3",
   "cc4",
   "uc01",
-  "asiento",
+  "uc02",
+  "uc03",
+  "uc04",
+  "uc05",
+  "zerolimit",
 ];
 
 export const VIP_ACCOUNTS: readonly string[] = DEFAULT_VIP_ACCOUNTS;
 
-const VIP_ACCOUNT_PATTERN = /^(?:cc[-_]?\d+|uc[-_]?\d+|asiento.*)$/i;
+const VIP_ACCOUNT_PATTERN = /^(?:cc[-_]?\d+|uc[-_]?\d+|zerolimit.*)$/i;
 
 export function isVipAccount(account?: string): boolean {
   if (!account) return false;

@@ -47,7 +47,7 @@ export function convertCliProxyToModelItem(raw: CliProxyModelItem, provider = "c
   const isReasoning =
     /thinking|reasoning|opus|o1|o3|gemini|flash|argon|hydrogen|carbon|tiered/i.test(id);
 
-  const contextWindow = resolveRecommendedContextWindow(id, typeof raw.context_window === "number" ? raw.context_window : undefined);
+  const contextWindow = resolveRecommendedContextWindow(id, typeof raw.context_window === "number" ? raw.context_window : undefined, provider);
   const maxTokens = resolveSafeMaxTokens(typeof raw.max_tokens === "number" ? raw.max_tokens : undefined);
 
   return {

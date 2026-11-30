@@ -3,8 +3,30 @@ import { LAYOUT_NODE, LayoutNodeFn } from "../core/dc-sidebar-types.ts";
 import { isRailActive } from "../runtime/dc-sidebar-host.ts";
 import { restyleCard } from "../views/dc-sidebar-restyle.ts";
 
+export const WIDGET_WRAPPED = Symbol.for("dc.sidebar.widget.wrapped");
 export const WIDGET_CONTAINER_WRAPPED = Symbol.for("dc.sidebar.widget-container-wrapped");
 export const WIDGET_CONTAINER_ORIG = Symbol.for("dc.sidebar.widget-container-orig");
+
+interface WrappedDockEntry {
+  origRender: (w: number) => string[];
+  wrappedRender: (w: number) => string[];
+}
+
+const dockWidgetCache = new WeakMap<Component, WrappedDockEntry>();
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+
+function isAlreadyDoubleFramed(lines: string[]): boolean {
+  let hasTop = false;
+  let hasRule = false;
+  let hasBottom = false;
+  for (const line of lines) {
+    const plain = line.replace(ANSI_RE, "");
+    if (!hasTop && plain.includes("╔") && plain.includes("╗")) hasTop = true;
+    else if (hasTop && !hasRule && plain.includes("╠") && plain.includes("╣")) hasRule = true;
+    else if (hasTop && plain.includes("╚") && plain.includes("╝")) hasBottom = true;
+  }
+  return hasTop && hasRule && hasBottom;
+}
 
 /**
  * Busca de forma recursiva el widgetContainerAbove dentro del dock de Pi.
@@ -86,30 +108,40 @@ export function wrapDockWidgetsAbove(tui: any): boolean {
     const widgetsAbove = findDockWidgetsAbove(tui);
     if (!widgetsAbove) return false;
 
-    if ((widgetsAbove as any)[WIDGET_CONTAINER_WRAPPED] === true) return true;
+    if (
+      (widgetsAbove as Record<symbol, unknown>)[WIDGET_WRAPPED] === true ||
+      (widgetsAbove as Record<symbol, unknown>)[WIDGET_CONTAINER_WRAPPED] === true ||
+      dockWidgetCache.has(widgetsAbove)
+    ) {
+      return true;
+    }
 
-    const stored = widgetsAbove[WIDGET_CONTAINER_ORIG] as ((w: number) => string[]) | undefined;
-    const orig = stored ?? ((widgetsAbove[WIDGET_CONTAINER_ORIG] = widgetsAbove.render.bind(widgetsAbove)) as (w: number) => string[]);
+    const stored = widgetsAbove[WIDGET_CONTAINER_ORIG] as ((this: any, w: number) => string[]) | undefined;
+    const orig = stored ?? ((widgetsAbove[WIDGET_CONTAINER_ORIG] = widgetsAbove.render) as (this: any, w: number) => string[]);
 
-    widgetsAbove.render = (width: number): string[] => {
+    const wrappedRender = (width: number): string[] => {
       // 1. Si el sidebar está visible, suprimir TODO widget en el dock (vive en el rail lateral)
       if (isRailActive(tui)) {
         return [];
       }
 
-      // 2. Si el sidebar está oculto, ejecutar render y embellecerlo con marco DcWindow
+      // 2. Si el sidebar está oculto, ejecutar render y embellecerlo con marco DcWindow una sola vez
       let rawLines: string[] = [];
       try {
-        rawLines = orig(width);
+        rawLines = orig.call(widgetsAbove, width);
       } catch {
         rawLines = [];
       }
 
       if (!rawLines || rawLines.length === 0) return [];
+      if (isAlreadyDoubleFramed(rawLines)) return rawLines;
       return restyleCard(tui, rawLines, width);
     };
 
-    (widgetsAbove as any)[WIDGET_CONTAINER_WRAPPED] = true;
+    widgetsAbove.render = wrappedRender;
+    dockWidgetCache.set(widgetsAbove, { origRender: orig, wrappedRender });
+    (widgetsAbove as Record<symbol, unknown>)[WIDGET_WRAPPED] = true;
+    (widgetsAbove as Record<symbol, unknown>)[WIDGET_CONTAINER_WRAPPED] = true;
     return true;
   } catch {
     return false;
@@ -119,11 +151,16 @@ export function wrapDockWidgetsAbove(tui: any): boolean {
 export function unwrapDockWidgetsAbove(tui: any): void {
   try {
     const widgetsAbove = findDockWidgetsAbove(tui);
-    if (widgetsAbove && widgetsAbove[WIDGET_CONTAINER_ORIG]) {
-      widgetsAbove.render = widgetsAbove[WIDGET_CONTAINER_ORIG] as (w: number) => string[];
-      delete (widgetsAbove as any)[WIDGET_CONTAINER_WRAPPED];
-      delete widgetsAbove[WIDGET_CONTAINER_ORIG];
+    if (!widgetsAbove) return;
+    const cached = dockWidgetCache.get(widgetsAbove);
+    const orig = cached?.origRender ?? (widgetsAbove[WIDGET_CONTAINER_ORIG] as ((w: number) => string[]) | undefined);
+    if (orig) {
+      widgetsAbove.render = orig;
     }
+    dockWidgetCache.delete(widgetsAbove);
+    delete (widgetsAbove as Record<symbol, unknown>)[WIDGET_WRAPPED];
+    delete (widgetsAbove as Record<symbol, unknown>)[WIDGET_CONTAINER_WRAPPED];
+    delete widgetsAbove[WIDGET_CONTAINER_ORIG];
   } catch {
     /* noop */
   }
