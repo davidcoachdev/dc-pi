@@ -76,3 +76,26 @@ test("fetchAccountQuota parses bridge quota and builds collapsedSummary", async 
     assert.equal(summary, null);
   }
 });
+
+test("getCachedAccountQuotas never writes to console.error even when OpenCode is active", () => {
+  clearCachedQuotasForTesting();
+  const prevCtx = (globalThis as any)[Symbol.for("dc.sidebar.ctx")];
+  const origConsoleError = console.error;
+  let errorCalls = 0;
+  console.error = () => {
+    errorCalls++;
+  };
+
+  try {
+    (globalThis as any)[Symbol.for("dc.sidebar.ctx")] = {
+      model: { provider: "opencode", id: "opencode/zen" },
+    };
+    const summaries = getCachedAccountQuotas();
+    assert.ok(summaries.some((s) => s.prefix === "opencode"));
+    assert.equal(errorCalls, 0, "TUI quota provider must never call console.error");
+  } finally {
+    console.error = origConsoleError;
+    (globalThis as any)[Symbol.for("dc.sidebar.ctx")] = prevCtx;
+    clearCachedQuotasForTesting();
+  }
+});

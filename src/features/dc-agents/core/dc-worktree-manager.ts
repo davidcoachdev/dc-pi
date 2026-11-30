@@ -213,7 +213,7 @@ export class DcWorktreeManager {
       isCleanedUp: false,
       dispose: async () => {
         if (handle.isCleanedUp) return;
-        await this.removeWorktree(canonicalRoot, worktreePath);
+        await this.removeWorktree(canonicalRoot, worktreePath, branchName);
         handle.isCleanedUp = true;
         this.activeWorktrees.delete(worktreePath);
       },
@@ -224,9 +224,24 @@ export class DcWorktreeManager {
   }
 
   /**
-   * Elimina un worktree y poda las referencias internas de Git.
+   * Elimina un worktree, poda referencias huérfanas y borra la rama temporal de la tarea
+   * (best-effort; jamás elimina `main`, `master` ni `HEAD`).
    */
-  async removeWorktree(repoRoot: string, worktreePath: string): Promise<void> {
+  async removeWorktree(repoRoot: string, worktreePath: string, branchName?: string): Promise<void> {
+    const trackedHandle = this.activeWorktrees.get(worktreePath);
+    let targetBranch = branchName ?? trackedHandle?.branchName;
+
+    if (!targetBranch) {
+      try {
+        const detected = await this.runGit(worktreePath, ["branch", "--show-current"]);
+        if (detected && /^feat\/.+-[a-zA-Z0-9]+$/.test(detected)) {
+          targetBranch = detected;
+        }
+      } catch {
+        /* best-effort */
+      }
+    }
+
     // 1. Si existe un symlink de node_modules, borrarlo primero para evitar que git lo traverse
     const symlinkPath = path.join(worktreePath, "node_modules");
     try {
@@ -248,6 +263,25 @@ export class DcWorktreeManager {
 
     // 3. Podar referencias huérfanas
     await this.pruneOrphans(repoRoot);
+
+    // 4. Eliminar rama temporal creada para la tarea (best-effort; jamás tocar main/master/HEAD)
+    if (targetBranch) {
+      const normalized = targetBranch.trim();
+      const lower = normalized.toLowerCase();
+      if (normalized && lower !== "main" && lower !== "master" && normalized !== "HEAD") {
+        try {
+          const safeBranch = assertValidGitRef(normalized, "branchName");
+          await this.runGit(repoRoot, ["branch", "-D", "--", safeBranch]);
+        } catch {
+          /* best-effort: ignorar si ya fue borrada, mergeada o está en checkout en otro worktree */
+        }
+      }
+    }
+
+    if (trackedHandle) {
+      trackedHandle.isCleanedUp = true;
+      this.activeWorktrees.delete(worktreePath);
+    }
   }
 
   /**

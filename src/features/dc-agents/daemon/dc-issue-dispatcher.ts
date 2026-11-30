@@ -64,6 +64,7 @@ export interface DispatchedIssueTask {
   issueTitle: string;
   issueUrl: string;
   taskSlug: string;
+  repoRoot?: string;
   worktreePath: string;
   branchName: string;
   baseBranch?: string;
@@ -259,6 +260,7 @@ export class DcIssueDispatcher {
         issueTitle,
         issueUrl: issue.html_url || "",
         taskSlug,
+        repoRoot: handle.repoRoot || repoIdentity.repoRoot,
         worktreePath: handle.worktreePath,
         branchName: handle.branchName,
         baseBranch,
@@ -303,11 +305,22 @@ export class DcIssueDispatcher {
       await task.handle.dispose();
       this.activeDispatches.delete(key);
       try {
-        // Eliminar rama efímera creada para la tarea
-        const { execFile } = await import("node:child_process");
-        const { promisify } = await import("node:util");
-        const execAsync = promisify(execFile);
-        await execAsync("git", ["branch", "-D", task.branchName]);
+        // Eliminar rama efímera creada para la tarea contra la raíz del repo objetivo (no process.cwd())
+        const targetRepoRoot = task.repoRoot || task.handle.repoRoot;
+        const normalizedBranch = task.branchName.trim();
+        const lowerBranch = normalizedBranch.toLowerCase();
+        if (
+          targetRepoRoot &&
+          normalizedBranch &&
+          lowerBranch !== "main" &&
+          lowerBranch !== "master" &&
+          normalizedBranch !== "HEAD"
+        ) {
+          const { execFile } = await import("node:child_process");
+          const { promisify } = await import("node:util");
+          const execAsync = promisify(execFile);
+          await execAsync("git", ["-C", targetRepoRoot, "branch", "-D", "--", normalizedBranch]);
+        }
       } catch {
         /* best-effort */
       }

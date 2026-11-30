@@ -26,7 +26,8 @@ import { appendTaxiLog } from "./core/dc-taxi-logger.ts";
 import { getContextUsageInfo } from "../dc-sidebar/providers/dc-context-provider.ts";
 import { fetchJson } from "../../integrations/dc-http/dc-fetch.ts";
 import { cliProxyClient } from "../../integrations/dc-cliproxy/dc-cliproxy-client.ts";
-import { registerDcEphemeralTools } from "./tools/dc-ephemeral-tools.ts";
+import { registerDcEphemeralTools, stopBackgroundSweeper } from "./tools/dc-ephemeral-tools.ts";
+import { dcWorktreeManager } from "./core/dc-worktree-manager.ts";
 import { TaxiWorkshopCoordinator } from "./core/dc-taxi-workshop.ts";
 import { installSubagentInboxInterceptor, uninstallSubagentInboxInterceptor } from "./core/dc-subagent-inbox.ts";
 import { registerSubagentInboxTools } from "./tools/dc-subagent-inbox-tools.ts";
@@ -49,6 +50,7 @@ let latestFleetPathForExit: string | undefined;
 function handleProcessExit(): void {
   try {
     extensionLifecycleGeneration++;
+    stopBackgroundSweeper();
     activeWorkshopCoordinator?.dispose();
     if (!process.argv.includes("rpc")) {
       releaseOrchestratorTaxi(undefined, process.pid, latestFleetPathForExit);
@@ -1440,21 +1442,25 @@ export default function dcAgentsExtension(
     }
   });
 
-  // Al cerrar o apagar sesión, liberar el taxi del orquestador y disponer coordinador
+  // Al cerrar o apagar sesión, liberar el taxi del orquestador, detener sweeper y disponer worktrees/coordinador
   pi.on("session_shutdown", (_event, ctx) => {
     try {
       extensionLifecycleGeneration++;
       activeHandoverSessions.clear();
+      stopBackgroundSweeper();
       activeWorkshopCoordinator?.dispose();
       uninstallSubagentInboxInterceptor();
       if (exitHandlerRegistered) {
         process.off("exit", handleProcessExit);
         exitHandlerRegistered = false;
       }
-      if (!ctx.hasUI || ctx.mode !== "tui" || process.argv.includes("rpc")) return;
-      const resolvedFleetPath = (ctx as any)?.fleetPath || options?.fleetPath;
-      const sessionId = ctx.sessionManager?.getSessionId?.() || `ambient-${Date.now()}`;
-      releaseOrchestratorTaxi(sessionId, process.pid, resolvedFleetPath);
+      const disposeWorktreesPromise = dcWorktreeManager.disposeAll().catch(() => {});
+      if (ctx?.hasUI && ctx.mode === "tui" && !process.argv.includes("rpc")) {
+        const resolvedFleetPath = (ctx as any)?.fleetPath || options?.fleetPath;
+        const sessionId = ctx.sessionManager?.getSessionId?.() || `ambient-${Date.now()}`;
+        releaseOrchestratorTaxi(sessionId, process.pid, resolvedFleetPath);
+      }
+      return disposeWorktreesPromise;
     } catch {
       /* noop */
     }

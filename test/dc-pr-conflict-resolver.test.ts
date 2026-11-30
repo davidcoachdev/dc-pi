@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   DcPrConflictResolver,
+  spawnBoundedResolverCommand,
   type ConflictResolutionRequest,
   type ConflictResolverExecCommand,
   type ConflictResolverTaxiLease,
@@ -474,4 +475,30 @@ test("S8: DcPrConflictResolver confines explicit req.worktreePath and rejects es
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test("S7: spawnBoundedResolverCommand actively drains large stdout and stderr (>256KB) without pipe deadlock", async () => {
+  const maxOutputBytes = 4096;
+  const script = [
+    'const chunk = "A".repeat(4096);',
+    'const errChunk = "E".repeat(4096);',
+    'for (let i = 0; i < 64; i++) {',
+    '  process.stdout.write(chunk);',
+    '  process.stderr.write(errChunk);',
+    '}',
+  ].join("\n");
+
+  const result = await spawnBoundedResolverCommand(process.execPath, ["-e", script], {
+    cwd: os.tmpdir(),
+    env: process.env,
+    timeoutMs: 10_000,
+    maxOutputBytes,
+  });
+
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.timedOut, undefined);
+  assert.equal(result.stdoutTruncated, true);
+  assert.equal(result.stderrTruncated, true);
+  assert.ok(Buffer.byteLength(result.stdout ?? "", "utf8") <= maxOutputBytes);
+  assert.ok(Buffer.byteLength(result.stderr ?? "", "utf8") <= maxOutputBytes);
 });

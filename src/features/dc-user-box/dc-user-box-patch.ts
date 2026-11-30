@@ -3,7 +3,7 @@ import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui"
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dcClipboard } from "../../integrations/dc-clipboard/dc-clipboard.ts";
 import { dcNotifier } from "../../integrations/dc-notify/dc-notifier.ts";
-import { getUserName } from "../dc-user/dc-user-store.ts";
+import { getCachedUserName } from "../dc-user/dc-user-store.ts";
 
 export const ORIG_RENDER = Symbol.for("dc.user-message.orig-render");
 export const ORIG_HANDLE_MOUSE = Symbol.for("dc.user-message.orig-handle-mouse");
@@ -40,7 +40,7 @@ export function setUserBoxVerticalPadding(enabled: boolean): void {
 }
 
 export function resolveCurrentUserName(): string {
-  const name = getUserName();
+  const name = getCachedUserName();
   return name.trim() || "User";
 }
 
@@ -78,19 +78,17 @@ export function installUserBoxPatch(): boolean {
     };
     const sideBorder = border("│");
 
-    // Detectar fondo ANSI de userMessageBg
+    // Obtener líneas originales formateadas al ancho interno en una única invocación a orig
+    const rawLines: string[] = orig.call(this, innerW);
+
+    // Detectar fondo ANSI de userMessageBg a partir de las líneas ya renderizadas
     let bgAnsi = "";
-    try {
-      const testSample = orig.call(this, 10);
-      for (const line of testSample) {
-        const m = line.match(/\x1b\[48;2;[0-9;]+m/) || line.match(/\x1b\[48;5;[0-9]+m/) || line.match(/\x1b\[4[0-7]m/);
-        if (m) {
-          bgAnsi = m[0];
-          break;
-        }
+    for (const line of rawLines) {
+      const m = line.match(/\x1b\[48;2;[0-9;]+m/) || line.match(/\x1b\[48;5;[0-9]+m/) || line.match(/\x1b\[4[0-7]m/);
+      if (m) {
+        bgAnsi = m[0];
+        break;
       }
-    } catch {
-      /* fallback */
     }
     if (!bgAnsi) bgAnsi = "\x1b[48;2;26;26;26m";
 
@@ -113,8 +111,6 @@ export function installUserBoxPatch(): boolean {
     const topRow = `${leftMargin}${bgAnsi}${topBorder.replace(/\x1b\[0m/g, `\x1b[0m${bgAnsi}`)}\x1b[49m${rightMargin}`;
     const bottomRow = `${leftMargin}${bgAnsi}${bottomBorder.replace(/\x1b\[0m/g, `\x1b[0m${bgAnsi}`)}\x1b[49m${rightMargin}`;
 
-    // Obtener líneas originales formateadas al ancho interno
-    const rawLines: string[] = orig.call(this, innerW);
     const processedBody: string[] = [];
 
     let hasOsc133Start = false;

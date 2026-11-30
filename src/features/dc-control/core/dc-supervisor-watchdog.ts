@@ -7,6 +7,15 @@ export interface WatchdogOptions {
   idleThresholdMs?: number;     // Tiempo tras el cual una sesión pasa de 'busy' a 'idle' si no hay actividad (default: 60_000ms = 1m)
 }
 
+interface HungCandidate {
+  lastActivityAt: number;
+  lastBusyState: SupervisorSessionInfo["state"];
+}
+
+function isActiveWorkingState(state: string): boolean {
+  return state === "busy" || state === "thinking" || state === "tool_call";
+}
+
 export class DcSupervisorWatchdog {
   private registry: DcSessionRegistry;
   private checkIntervalMs: number;
@@ -14,6 +23,7 @@ export class DcSupervisorWatchdog {
   private idleThresholdMs: number;
   private timer?: NodeJS.Timeout;
   private isRunning = false;
+  private hungCandidates = new Map<string, HungCandidate>();
 
   constructor(registry: DcSessionRegistry, options?: WatchdogOptions) {
     this.registry = registry;
@@ -50,18 +60,43 @@ export class DcSupervisorWatchdog {
 
   /**
    * Evalúa la salud de las sesiones registradas y detecta cuelgues de manera out-of-band.
+   * Mantiene rastreadas las sesiones que pasaron de estado activo ('busy'/'thinking'/'tool_call')
+   * a 'idle' por inactividad sin un heartbeat explícito de cierre, de modo que hungThresholdMs
+   * siga siendo alcanzable en ticks periódicos.
    */
   public async evaluateSessions(now: number = Date.now()): Promise<SessionHungEvent[]> {
     const sessions = this.registry.listSessions({ onlyActive: true });
+    const activeIds = new Set<string>();
     const hungAlerts: SessionHungEvent[] = [];
 
     for (const session of sessions) {
+      activeIds.add(session.sessionId);
       const elapsedSinceActivity = now - session.lastActivityAt;
+      const isWorking = isActiveWorkingState(session.state);
+      const existingCandidate = this.hungCandidates.get(session.sessionId);
 
-      // 1. Detección de cuelgue: la sesión estaba 'busy' y ha superado el umbral de actividad
-      if (session.state === "busy" && elapsedSinceActivity >= this.hungThresholdMs) {
-        const prev = session.state;
+      // Si la sesión ya recibió nueva actividad o dejó de estar en idle/working, descartar candidato previo
+      if (existingCandidate && existingCandidate.lastActivityAt !== session.lastActivityAt) {
+        this.hungCandidates.delete(session.sessionId);
+      }
+
+      const activeCandidate =
+        isWorking
+          ? { lastActivityAt: session.lastActivityAt, lastBusyState: session.state }
+          : session.state === "idle"
+          ? this.hungCandidates.get(session.sessionId)
+          : undefined;
+
+      if (!activeCandidate) {
+        this.hungCandidates.delete(session.sessionId);
+        continue;
+      }
+
+      // 1. Detección de cuelgue: la sesión activa (o degradada a idle sin heartbeat) superó hungThresholdMs
+      if (elapsedSinceActivity >= this.hungThresholdMs) {
+        const prev = activeCandidate.lastBusyState;
         session.state = "hung";
+        this.hungCandidates.delete(session.sessionId);
         this.registry.upsertSession(session);
 
         const hungEvent: SessionHungEvent = {
@@ -76,10 +111,20 @@ export class DcSupervisorWatchdog {
         hungAlerts.push(hungEvent);
         dcSupervisorBus.emitHung(hungEvent);
       }
-      // 2. Transición natural de busy a idle si no llega a hung pero supera el umbral de descanso
-      else if (session.state === "busy" && elapsedSinceActivity >= this.idleThresholdMs) {
+      // 2. Transición visual de working a idle al superar idleThresholdMs, manteniendo el candidato a hung
+      else if (isWorking && elapsedSinceActivity >= this.idleThresholdMs) {
+        this.hungCandidates.set(session.sessionId, activeCandidate);
         session.state = "idle";
         this.registry.upsertSession(session);
+      } else if (isWorking) {
+        this.hungCandidates.set(session.sessionId, activeCandidate);
+      }
+    }
+
+    // Podar candidatos de sesiones que ya no están activas
+    for (const candidateId of this.hungCandidates.keys()) {
+      if (!activeIds.has(candidateId)) {
+        this.hungCandidates.delete(candidateId);
       }
     }
 
@@ -94,6 +139,11 @@ export class DcSupervisorWatchdog {
     if (session) {
       session.lastActivityAt = now;
       session.state = state;
+      if (isActiveWorkingState(state)) {
+        this.hungCandidates.set(sessionId, { lastActivityAt: now, lastBusyState: state });
+      } else {
+        this.hungCandidates.delete(sessionId);
+      }
       this.registry.upsertSession(session);
       dcSupervisorBus.emitHeartbeat({
         sessionId,

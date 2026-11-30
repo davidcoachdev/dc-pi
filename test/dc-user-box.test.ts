@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import {
+  getCachedUserName,
+  invalidateUserCache,
+  saveUserName,
+} from "../src/features/dc-user/dc-user-store.ts";
 import {
   installUserBoxPatch,
   isUserBoxEnabled,
@@ -137,4 +145,66 @@ test("dcUserBoxExtension registers only single command /dc-user-box", async () =
 
   // Restore defaults
   setUserBoxVerticalPadding(false);
+});
+
+test("installUserBoxPatch invokes orig.render only once per render and preserves bgAnsi detection", () => {
+  installUserBoxPatch();
+
+  let origRenderCalls = 0;
+  const capturedWidths: number[] = [];
+  const mockInstance: any = Object.create(UserMessageComponent.prototype);
+  mockInstance.message = {
+    role: "user",
+    content: "Single render verification",
+  };
+  mockInstance[Symbol.for("dc.user-message.orig-render")] = (w: number) => {
+    origRenderCalls++;
+    capturedWidths.push(w);
+    return ["\x1b[48;2;42;12;18mSingle render verification\x1b[49m"];
+  };
+
+  setUserBoxEnabled(true);
+  setUserBoxVerticalPadding(false);
+
+  const lines = mockInstance.render(60);
+  assert.equal(origRenderCalls, 1, "orig.render must be called exactly once per frame");
+  assert.deepEqual(capturedWidths, [54]);
+  assert.ok(lines[0]?.includes("\x1b[48;2;42;12;18m"), "Detected bgAnsi must be applied to top border");
+});
+
+test("dc-user-store caches reads per path and invalidates on saveUserName", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-user-cache-"));
+  const fileA = path.join(tmpDir, "user-a.json");
+  const fileB = path.join(tmpDir, "user-b.json");
+  const prevEnv = process.env.DC_USER_CONFIG_PATH;
+
+  try {
+    invalidateUserCache();
+    assert.equal(saveUserName("Trinity", fileA), true);
+    assert.equal(saveUserName("Morpheus", fileB), true);
+
+    process.env.DC_USER_CONFIG_PATH = fileA;
+    assert.equal(resolveCurrentUserName(), "Trinity");
+    assert.equal(getCachedUserName(fileA), "Trinity");
+
+    // External overwrite does not trigger disk read on hot cache path
+    fs.writeFileSync(fileA, JSON.stringify({ name: "StaleDiskValue" }), "utf8");
+    assert.equal(resolveCurrentUserName(), "Trinity");
+
+    // Switching env path isolates cache cleanly
+    process.env.DC_USER_CONFIG_PATH = fileB;
+    assert.equal(resolveCurrentUserName(), "Morpheus");
+
+    // Writing via saveUserName invalidates and updates cache immediately
+    assert.equal(saveUserName("Neo", fileB), true);
+    assert.equal(resolveCurrentUserName(), "Neo");
+  } finally {
+    invalidateUserCache();
+    if (prevEnv !== undefined) {
+      process.env.DC_USER_CONFIG_PATH = prevEnv;
+    } else {
+      delete process.env.DC_USER_CONFIG_PATH;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

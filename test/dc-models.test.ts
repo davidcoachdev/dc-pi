@@ -403,6 +403,10 @@ test("dc-model-calibration: resolves recommended caps and safe max tokens", asyn
   } = await import("../src/features/dc-models/core/dc-model-calibration.ts");
 
   // 1. Context Window Caps
+  assert.equal(resolveRecommendedContextWindow("zero-code", 1_000_000), 1_000_000);
+  assert.equal(resolveRecommendedContextWindow("zerolimit/zero-code", 2_000_000), RECOMMENDED_CONTEXT_CAPS.zerolimit);
+  assert.equal(resolveRecommendedContextWindow("zero-fast", undefined), 1_000_000);
+  assert.equal(resolveRecommendedContextWindow("custom-model", 1_000_000, "zerolimit"), 1_000_000);
   assert.equal(resolveRecommendedContextWindow("gemini-3.8-flash-high", 2_000_000), RECOMMENDED_CONTEXT_CAPS.gemini);
   assert.equal(resolveRecommendedContextWindow("gpt-5-codex", 1_000_000), RECOMMENDED_CONTEXT_CAPS.gpt);
   assert.equal(resolveRecommendedContextWindow("claude-3.7-sonnet", 500_000), RECOMMENDED_CONTEXT_CAPS.claude);

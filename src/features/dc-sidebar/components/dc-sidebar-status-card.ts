@@ -40,6 +40,88 @@ const bloodBright = (s: string) => `${bloodBrightAnsi}${s}\x1b[0m`;
 const bloodSoft = (s: string) => `\x1b[38;2;255;128;128m${s}\x1b[0m`;
 const bloodWhite = (s: string) => `\x1b[38;2;255;204;204m${s}\x1b[0m`;
 
+export const STATUS_DB_CACHE_TTL_MS = 3000;
+const MAX_SNAPSHOT_CACHE_ENTRIES = 16;
+
+interface CachedEngramSnapshot {
+  observations: ReturnType<typeof getProjectObservations>;
+  enrolled: boolean;
+  cachedAt: number;
+}
+
+interface CachedSentinelSnapshot {
+  stats: SentinelStats;
+  recentNotes: SentinelNote[];
+  cachedAt: number;
+}
+
+const engramSnapshotCache = new Map<string, CachedEngramSnapshot>();
+const sentinelSnapshotCache = new Map<string, CachedSentinelSnapshot>();
+
+function setBoundedSnapshot<V>(map: Map<string, V>, key: string, value: V): void {
+  if (!map.has(key) && map.size >= MAX_SNAPSHOT_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
+
+function getCachedEngramSnapshot(projectName: string): CachedEngramSnapshot {
+  const now = Date.now();
+  const cached = engramSnapshotCache.get(projectName);
+  if (cached && now - cached.cachedAt < STATUS_DB_CACHE_TTL_MS) {
+    return cached;
+  }
+  const snapshot: CachedEngramSnapshot = {
+    observations: getProjectObservations(5, projectName),
+    enrolled: isProjectEnrolled(projectName),
+    cachedAt: now,
+  };
+  setBoundedSnapshot(engramSnapshotCache, projectName, snapshot);
+  return snapshot;
+}
+
+function getCachedSentinelSnapshot(projName: string, projCwd?: string): CachedSentinelSnapshot {
+  const cacheKey = `${projName}\0${projCwd ?? ""}`;
+  const now = Date.now();
+  const cached = sentinelSnapshotCache.get(cacheKey);
+  if (cached && now - cached.cachedAt < STATUS_DB_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  let db: SentinelDatabase | null = null;
+  let stats: SentinelStats = {
+    framesCount: 0,
+    notesCount: 0,
+    proceduresCount: 0,
+    relationsCount: 0,
+    activeProjects: [],
+    dbPath: "",
+  };
+  let recentNotes: SentinelNote[] = [];
+
+  try {
+    db = new SentinelDatabase(projName, projCwd);
+    stats = db.getStats(projName);
+    recentNotes = db.listNotes({ project: projName, limit: 3 });
+  } catch {
+    /* fallback limpio */
+  } finally {
+    db?.close();
+  }
+
+  const snapshot: CachedSentinelSnapshot = { stats, recentNotes, cachedAt: now };
+  setBoundedSnapshot(sentinelSnapshotCache, cacheKey, snapshot);
+  return snapshot;
+}
+
+export function clearStatusCardSnapshotsForTesting(): void {
+  engramSnapshotCache.clear();
+  sentinelSnapshotCache.clear();
+}
+
 export function formatTokens(count: number): string {
   if (count < 1000) return count.toString();
   if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
@@ -428,7 +510,8 @@ export function createStatusCard(reqRender: () => void): Component {
   const currentProjectName = resolveEngramProjectName(undefined, proj.cwd);
 
   const createEngramRows = (projName: string) => {
-    const engramObs = getProjectObservations(5, projName);
+    const snapshot = getCachedEngramSnapshot(projName);
+    const engramObs = snapshot.observations;
     const latestId = engramObs[0]?.id ? `#${engramObs[0].id}` : "#0";
 
     const rows: DcJustifiedRow[] = [
@@ -492,11 +575,11 @@ export function createStatusCard(reqRender: () => void): Component {
       )
     );
 
-    return { rows, count: engramObs.length, latestId };
+    return { rows, count: engramObs.length, latestId, enrolled: snapshot.enrolled };
   };
 
   const initialEngramData = createEngramRows(currentProjectName);
-  const isEnrolled = isProjectEnrolled(currentProjectName);
+  const isEnrolled = initialEngramData.enrolled;
 
   // 2.1 Sub-desplegable Local
   const localCollapsible = new DcCollapsible({
@@ -550,7 +633,7 @@ export function createStatusCard(reqRender: () => void): Component {
     render(width: number) {
       const liveProject = resolveEngramProjectName(undefined, getProjectInfo().cwd);
       const freshData = createEngramRows(liveProject);
-      const freshEnrolled = isProjectEnrolled(liveProject);
+      const freshEnrolled = freshData.enrolled;
 
       (localCollapsible as any).childrenStack.children = freshData.rows;
       localCollapsible.options.titleRight = (expanded) =>
@@ -584,25 +667,7 @@ export function createStatusCard(reqRender: () => void): Component {
 
   // --- Bloque 2.5: Centinela Soberano v2.0 (Líneas de Metro, Smart Frames y Procedimientos) ---
   const createSentinelRows = (projName: string, projCwd?: string) => {
-    let db: SentinelDatabase | null = null;
-    let stats: SentinelStats = {
-      framesCount: 0,
-      notesCount: 0,
-      proceduresCount: 0,
-      relationsCount: 0,
-      activeProjects: [],
-      dbPath: "",
-    };
-    let recentNotes: SentinelNote[] = [];
-
-    try {
-      db = new SentinelDatabase(projName, projCwd);
-      stats = db.getStats(projName);
-      recentNotes = db.listNotes({ project: projName, limit: 3 });
-      db.close();
-    } catch {
-      /* fallback limpio */
-    }
+    const { stats, recentNotes } = getCachedSentinelSnapshot(projName, projCwd);
 
     const rows: DcJustifiedRow[] = [
       new DcJustifiedRow(
@@ -1174,10 +1239,19 @@ export function createFleetQuotaCard(requestRender?: () => void): DcSidebarCard 
   });
 }
 
+export interface MemoryVaultCardOptions {
+  sentinelDb?: Pick<SentinelDatabase, "getStats" | "listNotes" | "close">;
+}
+
+export type DisposableSidebarCard = DcSidebarCard & { dispose(): void };
+
 /**
  * Tarjeta dedicada de Memoria (Engram Daemon + Centinela Soberano) para la pestaña MEM
  */
-export function createMemoryVaultCard(requestRender?: () => void): DcSidebarCard {
+export function createMemoryVaultCard(
+  requestRender?: () => void,
+  options?: MemoryVaultCardOptions,
+): DisposableSidebarCard {
   const reqRender = requestRender || (() => {});
   const engramProjectName = resolveEngramProjectName();
   const engramObservations = getProjectObservations(50, engramProjectName);
@@ -1244,9 +1318,37 @@ export function createMemoryVaultCard(requestRender?: () => void): DcSidebarCard
     requestRender: reqRender
   });
 
-  const sentinelDb = new SentinelDatabase();
-  const sentinelStats: SentinelStats = sentinelDb.getStats();
-  const recentSentinelNotes: SentinelNote[] = sentinelDb.listNotes({ limit: 3 });
+  let sentinelDb: Pick<SentinelDatabase, "getStats" | "listNotes" | "close"> | null = null;
+  let sentinelStats: SentinelStats = {
+    framesCount: 0,
+    notesCount: 0,
+    proceduresCount: 0,
+    relationsCount: 0,
+    activeProjects: [],
+    dbPath: "",
+  };
+  let recentSentinelNotes: SentinelNote[] = [];
+
+  try {
+    sentinelDb = options?.sentinelDb ?? new SentinelDatabase();
+    sentinelStats = sentinelDb.getStats();
+    recentSentinelNotes = sentinelDb.listNotes({ limit: 3 });
+  } catch {
+    /* fallback limpio */
+  }
+
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      sentinelDb?.close();
+    } catch {
+      /* best-effort */
+    } finally {
+      sentinelDb = null;
+    }
+  };
 
   const sentinelRows: Component[] = [
     new DcJustifiedRow(
@@ -1301,7 +1403,7 @@ export function createMemoryVaultCard(requestRender?: () => void): DcSidebarCard
     requestRender: reqRender
   });
 
-  return new DcSidebarCard({
+  const card = new DcSidebarCard({
     glyph: "🧠 ",
     title: "Memoria & Bitácora",
     content: new DcVStack([
@@ -1310,7 +1412,10 @@ export function createMemoryVaultCard(requestRender?: () => void): DcSidebarCard
       sentinelCollapsible
     ]),
     paddingX: 1,
-  });
+  }) as DisposableSidebarCard;
+
+  card.dispose = dispose;
+  return card;
 }
 
 /**

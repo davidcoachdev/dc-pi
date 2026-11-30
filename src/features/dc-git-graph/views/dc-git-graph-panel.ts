@@ -303,15 +303,15 @@ export class DcGitGraphPanel implements Component {
       return true;
     }
 
-    // Alternar tabs de archivos modificados: Ctrl+Right o Ctrl+Left (o ] / [ o t / T)
+    // Alternar tabs de archivos modificados: Ctrl+Right o Ctrl+Left (o ] / [)
+    // No interceptar 't' / 'T' para permitir escribir libremente en la búsqueda interactiva.
     const isNextFile =
       matchesKey(data, "ctrl+right") ||
       matchesKey(data, Key.ctrl("right")) ||
       data === "\x1b[1;5C" ||
       data === "\x1b[5C" ||
       data === "\x1bOc" ||
-      data === "]" ||
-      data === "t";
+      data === "]";
 
     const isPrevFile =
       matchesKey(data, "ctrl+left") ||
@@ -319,8 +319,7 @@ export class DcGitGraphPanel implements Component {
       data === "\x1b[1;5D" ||
       data === "\x1b[5D" ||
       data === "\x1bOd" ||
-      data === "[" ||
-      data === "T";
+      data === "[";
 
     if (isNextFile) {
       const parsedDetail = parseRawCommitDetail(this.currentDetail);
@@ -428,7 +427,11 @@ export class DcGitGraphPanel implements Component {
 
       // Wheel on left column (graph commits tree - 1/3)
       if (x <= this.lastLeftW) {
-        if (delta > 0 && this.selectedIndex < this.data.commits.length - 1) {
+        const { commits } = this.getFilteredData();
+        if (commits.length === 0) {
+          return { handled: true };
+        }
+        if (delta > 0 && this.selectedIndex < commits.length - 1) {
           this.selectedIndex++;
           this.loadCommitDetail();
           this.requestRender();

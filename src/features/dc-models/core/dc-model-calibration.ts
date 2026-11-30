@@ -23,6 +23,7 @@ export const MAX_SAFE_OUTPUT_TOKENS = 65_536;
  * asegurando la máxima fiabilidad en tareas agenticas complejas.
  */
 export const RECOMMENDED_CONTEXT_CAPS: Record<string, number> = {
+  zerolimit: 1_000_000,
   gemini: 370_000,
   gpt: 272_000,
   codex: 272_000,
@@ -35,13 +36,22 @@ export const RECOMMENDED_CONTEXT_CAPS: Record<string, number> = {
  * Resuelve la ventana de contexto recomendada y segura para un modelo.
  * Si el backend reporta un contexto mayor al techo seguro, se recorta al techo defensivo.
  */
-export function resolveRecommendedContextWindow(modelId: string, reportedContext?: number): number {
+export function resolveRecommendedContextWindow(modelId: string, reportedContext?: number, provider?: string): number {
   if (!modelId) return RECOMMENDED_CONTEXT_CAPS.default;
 
   const id = modelId.toLowerCase();
+  const prov = (provider ?? "").toLowerCase();
   let recommendedCap = RECOMMENDED_CONTEXT_CAPS.default;
 
-  if (id.includes("gemini")) {
+  if (
+    id.includes("zerolimit") ||
+    id.startsWith("zero-") ||
+    id.includes("/zero-") ||
+    id === "zero" ||
+    prov.includes("zerolimit")
+  ) {
+    recommendedCap = RECOMMENDED_CONTEXT_CAPS.zerolimit;
+  } else if (id.includes("gemini")) {
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.gemini;
   } else if (id.includes("gpt") || id.includes("codex") || id.includes("openai")) {
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.gpt;

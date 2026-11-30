@@ -106,3 +106,54 @@ test("AgentVisualStateStore clears session_compact_failed timer on dispose and p
   assert.equal(store.getState(), "retying");
 });
 
+test("AgentVisualStateStore session_shutdown resets timers/state without permanently disabling singleton", async () => {
+  const handlers = new Map<string, Function>();
+  const mockPi = {
+    on(event: string, fn: Function) {
+      handlers.set(event, fn);
+    },
+  } as unknown as ExtensionAPI;
+
+  const store = new AgentVisualStateStore({ idleTimeoutMs: 40, errorFlashMs: 25 });
+  const observed: AgentState[] = [];
+  store.subscribe((next) => observed.push(next));
+  store.bind(mockPi);
+
+  // Session 1: enter active working state + error flash timer
+  handlers.get("session_start")?.();
+  handlers.get("agent_start")?.();
+  assert.equal(store.getState(), "thinking");
+  handlers.get("tool_execution_start")?.();
+  assert.equal(store.getState(), "working");
+  handlers.get("tool_execution_end")?.({ isError: true });
+  assert.equal(store.getState(), "retying");
+
+  // Shut down session 1: timers cleared, state reset to idle, subscribers preserved
+  handlers.get("session_shutdown")?.();
+  assert.equal(store.getState(), "idle");
+  assert.equal(store.isBusy(), false);
+  assert.equal(store.getToolsRunning(), 0);
+
+  // Wait past errorFlashMs: old timer must not fire
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(store.getState(), "idle");
+
+  // Session 2: subsequent session_start / agent_start must still work!
+  handlers.get("session_start")?.();
+  handlers.get("agent_start")?.();
+  assert.equal(store.getState(), "thinking");
+  assert.ok(observed.includes("thinking"));
+
+  // Even after explicit dispose(), re-binding reactivates the store
+  store.dispose();
+  store.bind(mockPi);
+  handlers.get("agent_start")?.();
+  assert.equal(store.getState(), "thinking");
+
+  // Accepts "retrying" alias cleanly without breaking AgentState consumers
+  store.setState("retrying");
+  assert.equal(store.getState(), "retying");
+
+  store.dispose();
+});
+

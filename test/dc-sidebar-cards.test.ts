@@ -6,9 +6,11 @@ import path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { getEffectiveTodoTasks, createTodoCard } from "../src/features/dc-sidebar/components/dc-sidebar-todo-card.ts";
 import { getEffectiveAgents, createAgentsCard, openSubagentsView } from "../src/features/dc-sidebar/components/dc-sidebar-agents-card.ts";
-import { createStatusCard, TaxiUnitList } from "../src/features/dc-sidebar/components/dc-sidebar-status-card.ts";
+import { createStatusCard, createMemoryVaultCard, TaxiUnitList } from "../src/features/dc-sidebar/components/dc-sidebar-status-card.ts";
 import { createSuperAgentsSidebarCard } from "../src/features/dc-sidebar/components/dc-sidebar-super-agents-card.ts";
-import { DcSuperAgentRegistry } from "../src/features/dc-agents/core/dc-super-agent-registry.ts";
+import { DcPadding, DcSidebarPagedBody } from "../src/features/dc-sidebar/views/dc-sidebar-body.ts";
+import { dcSupervisorBus } from "../src/features/dc-control/core/dc-supervisor-bus.ts";
+import { DcSuperAgentRegistry, dcSuperAgentRegistry } from "../src/features/dc-agents/core/dc-super-agent-registry.ts";
 import { createSuperAgent } from "../src/features/dc-agents/core/dc-super-agent-factory.ts";
 import { getCachedAccountQuotas, clearCachedQuotasForTesting } from "../src/features/dc-sidebar/providers/dc-quota-provider.ts";
 import {
@@ -487,6 +489,125 @@ test("DcSuperAgentsSidebarCard: renderiza sub-tabs [#86], [#99], dinÃ¡micos y [â
   assert.equal(card.setActiveSubTab("agent:42"), true);
   registry.unregisterAgent(42);
   assert.equal(card.getActiveSubTab(), "agent:86");
+
+  card.dispose();
+});
+
+test("DcSuperAgentsSidebarCard and DcSidebarPagedBody remove all 6 global listeners on dispose and tab switches", () => {
+  const supervisorEvents = [
+    "session:discovered",
+    "session:state_changed",
+    "session:hung",
+    "session:terminated",
+  ] as const;
+  const registryEvents = ["agent_registered", "agent_unregistered"] as const;
+
+  const customRegistry = new DcSuperAgentRegistry({ withDefaults: true });
+  const baseBusCounts = Object.fromEntries(
+    supervisorEvents.map((ev) => [ev, dcSupervisorBus.listenerCount(ev)]),
+  );
+  const baseCustomRegCounts = Object.fromEntries(
+    registryEvents.map((ev) => [ev, customRegistry.listenerCount(ev)]),
+  );
+
+  // Repeatedly instantiate & dispose DcSuperAgentsSidebarCard (idempotent dispose)
+  for (let i = 0; i < 4; i++) {
+    const card = createSuperAgentsSidebarCard(() => {}, customRegistry);
+    for (const ev of supervisorEvents) {
+      assert.equal(dcSupervisorBus.listenerCount(ev), baseBusCounts[ev]! + 1);
+    }
+    for (const ev of registryEvents) {
+      assert.equal(customRegistry.listenerCount(ev), baseCustomRegCounts[ev]! + 1);
+    }
+
+    card.dispose();
+    card.dispose(); // idempotent
+
+    for (const ev of supervisorEvents) {
+      assert.equal(dcSupervisorBus.listenerCount(ev), baseBusCounts[ev]!);
+    }
+    for (const ev of registryEvents) {
+      assert.equal(customRegistry.listenerCount(ev), baseCustomRegCounts[ev]!);
+    }
+  }
+
+  // Repeatedly switch into and out of tab CTRL via DcSidebarPagedBody
+  const baseGlobalRegCounts = Object.fromEntries(
+    registryEvents.map((ev) => [ev, dcSuperAgentRegistry.listenerCount(ev)]),
+  );
+  const mockTui = { requestRender() {}, terminal: { columns: 160, rows: 40 } };
+  const body = new DcSidebarPagedBody(mockTui);
+  try {
+    body.setTab("main");
+    for (let i = 0; i < 4; i++) {
+      body.setTab("ctrl");
+      for (const ev of supervisorEvents) {
+        assert.equal(dcSupervisorBus.listenerCount(ev), baseBusCounts[ev]! + 1);
+      }
+      for (const ev of registryEvents) {
+        assert.equal(dcSuperAgentRegistry.listenerCount(ev), baseGlobalRegCounts[ev]! + 1);
+      }
+
+      body.setTab("main");
+      for (const ev of supervisorEvents) {
+        assert.equal(dcSupervisorBus.listenerCount(ev), baseBusCounts[ev]!);
+      }
+      for (const ev of registryEvents) {
+        assert.equal(dcSuperAgentRegistry.listenerCount(ev), baseGlobalRegCounts[ev]!);
+      }
+    }
+
+    // Leave CTRL active and dispose body directly
+    body.setTab("ctrl");
+    assert.equal(dcSupervisorBus.listenerCount("session:discovered"), baseBusCounts["session:discovered"]! + 1);
+  } finally {
+    body.dispose();
+    body.dispose(); // idempotent
+  }
+
+  for (const ev of supervisorEvents) {
+    assert.equal(dcSupervisorBus.listenerCount(ev), baseBusCounts[ev]!);
+  }
+  for (const ev of registryEvents) {
+    assert.equal(dcSuperAgentRegistry.listenerCount(ev), baseGlobalRegCounts[ev]!);
+  }
+});
+
+test("createMemoryVaultCard exposes idempotent dispose() and closes SentinelDatabase on unmount", () => {
+  let closeCalls = 0;
+  const mockSentinelDb = {
+    getStats: () => ({
+      framesCount: 2,
+      notesCount: 3,
+      proceduresCount: 1,
+      relationsCount: 0,
+      activeProjects: ["dc-pi"],
+      dbPath: ":memory:",
+    }),
+    listNotes: () => [],
+    close: () => {
+      closeCalls++;
+    },
+  };
+
+  const memCard = createMemoryVaultCard(() => {}, { sentinelDb: mockSentinelDb });
+  assert.equal(typeof memCard.dispose, "function");
+  assert.equal(closeCalls, 0);
+
+  // Wrap in DcPadding just like DcSidebarPagedBody does for tab MEM
+  const padded = new DcPadding(memCard, 0, 0, 1);
+  const lines = padded.render(60);
+  assert.ok(lines.length > 0);
+  assert.equal(closeCalls, 0);
+
+  // Disposing container disposes child card and closes SentinelDatabase once
+  padded.dispose();
+  assert.equal(closeCalls, 1);
+
+  // Subsequent dispose calls are strictly idempotent
+  memCard.dispose();
+  padded.dispose();
+  assert.equal(closeCalls, 1);
 });
 
 

@@ -1,6 +1,86 @@
+import { createHash } from "node:crypto";
 import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { getLangIcon, resolveColors, strWidth } from "../core/dc-markdown-tokens.ts";
-import { codeBlockCollapseState, queueRenderedBlock, storeCodeBlock } from "../core/dc-markdown-store.ts";
+import {
+  codeBlockCollapseState,
+  getStoredCodeBlock,
+  queueRenderedBlock,
+  storeCodeBlock,
+} from "../core/dc-markdown-store.ts";
+
+export const MAX_CODE_BLOCK_COLLAPSE_ENTRIES = 200;
+
+const stableKeyToId = new Map<string, number>();
+
+/**
+ * Calcula una clave determinista y estable para un bloque de código a partir
+ * de su lenguaje normalizado y contenido, evitando IDs efímeros por render.
+ */
+export function computeCodeBlockKey(code: string, lang: string): string {
+  return createHash("sha256").update(lang).update("\0").update(code).digest("hex").slice(0, 16);
+}
+
+function evictOverflowCollapseState(): void {
+  while (stableKeyToId.size > MAX_CODE_BLOCK_COLLAPSE_ENTRIES) {
+    const oldest = stableKeyToId.entries().next().value as [string, number] | undefined;
+    if (!oldest) break;
+    stableKeyToId.delete(oldest[0]);
+    codeBlockCollapseState.delete(oldest[1]);
+  }
+  while (codeBlockCollapseState.size > MAX_CODE_BLOCK_COLLAPSE_ENTRIES) {
+    const oldestId = codeBlockCollapseState.keys().next().value;
+    if (oldestId === undefined) break;
+    codeBlockCollapseState.delete(oldestId);
+  }
+}
+
+function touchCollapseState(codeId: number): void {
+  if (codeBlockCollapseState.has(codeId)) {
+    const val = codeBlockCollapseState.get(codeId)!;
+    codeBlockCollapseState.delete(codeId);
+    codeBlockCollapseState.set(codeId, val);
+  }
+  evictOverflowCollapseState();
+}
+
+/**
+ * Resuelve un ID numérico estable para el bloque de código basado en su clave
+ * determinista (contenido + lenguaje), preservando el estado de colapso entre
+ * re-renders y manteniendo acotado `codeBlockCollapseState` con política LRU.
+ */
+export function resolveStableCodeBlockId(code: string, lang: string): number {
+  const key = computeCodeBlockKey(code, lang);
+  let codeId = stableKeyToId.get(key);
+
+  if (codeId !== undefined) {
+    stableKeyToId.delete(key);
+
+    if (getStoredCodeBlock(codeId) !== undefined) {
+      stableKeyToId.set(key, codeId);
+      touchCollapseState(codeId);
+      return codeId;
+    }
+
+    const hadCollapse = codeBlockCollapseState.has(codeId);
+    const preservedCollapse = hadCollapse ? codeBlockCollapseState.get(codeId)! : undefined;
+    if (hadCollapse) {
+      codeBlockCollapseState.delete(codeId);
+    }
+
+    codeId = storeCodeBlock(code, lang);
+    stableKeyToId.set(key, codeId);
+    if (preservedCollapse !== undefined) {
+      codeBlockCollapseState.set(codeId, preservedCollapse);
+    }
+    evictOverflowCollapseState();
+    return codeId;
+  }
+
+  codeId = storeCodeBlock(code, lang);
+  stableKeyToId.set(key, codeId);
+  evictOverflowCollapseState();
+  return codeId;
+}
 
 export interface CodeBlockBoxOptions {
   text: string;
@@ -31,7 +111,7 @@ export function renderCodeBlockBox(options: CodeBlockBoxOptions): string[] {
   const rightMargin = leftMargin;
   const innerCodeW = Math.max(4, blockW - 4);
 
-  const codeId = storeCodeBlock(text || "", rawLang);
+  const codeId = resolveStableCodeBlockId(text || "", rawLang);
   queueRenderedBlock(codeId);
   const isCollapsed = codeBlockCollapseState.get(codeId) ?? false;
   const isMarkdown = rawLang === "markdown" || rawLang === "md";

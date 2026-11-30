@@ -24,8 +24,72 @@ let cachedOpenCode: AccountQuotaSummary | null = null;
 let lastFetchTime = 0;
 let isFetching = false;
 
+interface SettingsModelCacheEntry {
+  exists: boolean;
+  mtimeNs: bigint;
+  size: bigint;
+  defaultModel: string | null;
+  cachedAt: number;
+}
+
+const SETTINGS_CACHE_TTL_MS = 2500;
+const MAX_SETTINGS_CACHE_ENTRIES = 32;
+const settingsModelCache = new Map<string, SettingsModelCacheEntry>();
+
+function setSettingsModelCache(settingsPath: string, entry: SettingsModelCacheEntry): void {
+  if (!settingsModelCache.has(settingsPath) && settingsModelCache.size >= MAX_SETTINGS_CACHE_ENTRIES) {
+    const oldestKey = settingsModelCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      settingsModelCache.delete(oldestKey);
+    }
+  }
+  settingsModelCache.set(settingsPath, entry);
+}
+
+function readCachedSettingsDefaultModel(settingsPath: string, allowTtlHit: boolean): string | null {
+  const now = Date.now();
+  const cached = settingsModelCache.get(settingsPath);
+  if (allowTtlHit && cached && now - cached.cachedAt < SETTINGS_CACHE_TTL_MS) {
+    return cached.defaultModel;
+  }
+
+  try {
+    if (!fs.existsSync(settingsPath)) {
+      setSettingsModelCache(settingsPath, {
+        exists: false,
+        mtimeNs: 0n,
+        size: 0n,
+        defaultModel: null,
+        cachedAt: now,
+      });
+      return null;
+    }
+
+    const stat = fs.statSync(settingsPath, { bigint: true });
+    if (cached && cached.exists && cached.mtimeNs === stat.mtimeNs && cached.size === stat.size) {
+      cached.cachedAt = now;
+      return cached.defaultModel;
+    }
+
+    const raw = fs.readFileSync(settingsPath, "utf8");
+    const parsed = JSON.parse(raw) as { defaultModel?: unknown };
+    const defaultModel = typeof parsed.defaultModel === "string" ? parsed.defaultModel : null;
+    setSettingsModelCache(settingsPath, {
+      exists: true,
+      mtimeNs: stat.mtimeNs,
+      size: stat.size,
+      defaultModel,
+      cachedAt: now,
+    });
+    return defaultModel;
+  } catch {
+    return null;
+  }
+}
+
 export function clearCachedQuotasForTesting(): void {
   cachedQuotas.clear();
+  settingsModelCache.clear();
   cachedOpenCode = null;
   lastFetchTime = 0;
   isFetching = false;
@@ -48,11 +112,10 @@ function resolveQuotaSettingsPath(options?: DiscoverAccountPrefixesOptions | str
   return resolveSettingsFilePath();
 }
 
-/**
- * Descubre los prefijos de cuenta activos a consultar según el modelo activo
- * y settings.json.
- */
-export function discoverAccountPrefixes(options?: DiscoverAccountPrefixesOptions | string): string[] {
+function discoverAccountPrefixesInternal(
+  options: DiscoverAccountPrefixesOptions | string | undefined,
+  allowTtlHit: boolean,
+): string[] {
   const accounts = new Set<string>();
 
   // 1. Contexto activo en Pi
@@ -79,23 +142,16 @@ export function discoverAccountPrefixes(options?: DiscoverAccountPrefixesOptions
     return [];
   }
 
-  // 2. settings.json (defaultModel)
-  try {
-    const settingsPath = resolveQuotaSettingsPath(options);
-    if (fs.existsSync(settingsPath)) {
-      const raw = fs.readFileSync(settingsPath, "utf8");
-      const s = JSON.parse(raw);
-      if (typeof s.defaultModel === "string") {
-        const parts = s.defaultModel.split("/");
-        if (parts.length > 2 && parts[0]?.toLowerCase() === "cpam") {
-          accounts.add(parts[1]!.toLowerCase());
-        } else if (parts.length > 1) {
-          accounts.add(parts[0]!.toLowerCase());
-        }
-      }
+  // 2. settings.json (defaultModel) con caché acotado por ruta
+  const settingsPath = resolveQuotaSettingsPath(options);
+  const defaultModel = readCachedSettingsDefaultModel(settingsPath, allowTtlHit);
+  if (defaultModel) {
+    const parts = defaultModel.split("/");
+    if (parts.length > 2 && parts[0]?.toLowerCase() === "cpam") {
+      accounts.add(parts[1]!.toLowerCase());
+    } else if (parts.length > 1) {
+      accounts.add(parts[0]!.toLowerCase());
     }
-  } catch {
-    /* noop */
   }
 
   // Fallbacks conocidos solo si no se descubrió ninguna cuenta
@@ -105,6 +161,14 @@ export function discoverAccountPrefixes(options?: DiscoverAccountPrefixesOptions
   }
 
   return Array.from(accounts).filter(Boolean);
+}
+
+/**
+ * Descubre los prefijos de cuenta activos a consultar según el modelo activo
+ * y settings.json.
+ */
+export function discoverAccountPrefixes(options?: DiscoverAccountPrefixesOptions | string): string[] {
+  return discoverAccountPrefixesInternal(options, false);
 }
 
 /**
@@ -223,8 +287,7 @@ export async function fetchOpenCodeQuota(): Promise<AccountQuotaSummary | null> 
 
     cachedOpenCode = summary;
     return summary;
-  } catch (err) {
-    console.error("[dc-quota-provider] fetchOpenCodeQuota failed:", err);
+  } catch {
     return null;
   }
 }
@@ -260,7 +323,7 @@ export async function refreshAccountQuotas(onUpdate?: () => void, force = false)
  * se completa la primera carga en segundo plano.
  */
 export function getCachedAccountQuotas(onUpdate?: () => void): AccountQuotaSummary[] {
-  const prefixes = discoverAccountPrefixes();
+  const prefixes = discoverAccountPrefixesInternal(undefined, true);
 
   // Disparar refresh si:
   // - no hay datos cacheados, O
@@ -269,9 +332,6 @@ export function getCachedAccountQuotas(onUpdate?: () => void): AccountQuotaSumma
   const openCodeActive = isOpenCodeActive();
   const needsOpenCodeRefresh = openCodeActive && cachedOpenCode === null;
   if (cachedQuotas.size === 0 || Date.now() - lastFetchTime > 10000 || needsOpenCodeRefresh) {
-    if (needsOpenCodeRefresh) {
-      console.error("[dc-quota-provider] forcing OpenCode quota refresh");
-    }
     void refreshAccountQuotas(onUpdate, needsOpenCodeRefresh);
   }
 

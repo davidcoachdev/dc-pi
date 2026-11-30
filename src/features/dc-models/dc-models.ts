@@ -110,7 +110,7 @@ export async function openModelsSelector(
   // 3. Calibrar ventanas de contexto defensivas y tokens de salida seguros (inspirado en Joker/CPAM)
   for (const m of models) {
     if (m.id) {
-      m.contextWindow = resolveRecommendedContextWindow(m.id, m.contextWindow);
+      m.contextWindow = resolveRecommendedContextWindow(m.id, m.contextWindow, (m as any).provider);
       m.maxTokens = resolveSafeMaxTokens(m.maxTokens);
     }
   }

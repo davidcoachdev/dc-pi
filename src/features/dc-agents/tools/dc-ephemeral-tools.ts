@@ -82,6 +82,20 @@ export function stopBackgroundSweeper(): void {
   }
 }
 
+function disposeTrackingWorktree(item: BackgroundEphemeralTracking): void {
+  const handle = item.worktreeHandle;
+  if (!handle) return;
+  item.worktreeHandle = undefined;
+  if (handle.isCleanedUp) return;
+  try {
+    Promise.resolve(handle.dispose()).catch(() => {
+      /* defensive */
+    });
+  } catch {
+    /* defensive */
+  }
+}
+
 /**
  * Ejecuta un ciclo del sweeper para tareas en background:
  * 1. Verifica en gentle-agents/tasks/ el estado de cada tarea.
@@ -166,7 +180,7 @@ export function sweepBackgroundPlansOnce(tasksDirOverride?: string, fleetPath?: 
     if (isDone) {
       activeBackgroundPlans.delete(key);
       try {
-        const cleaned = cleanupEphemeralAgent(
+        cleanupEphemeralAgent(
           item.plan,
           {
             sessionId: item.sessionId,
@@ -221,6 +235,8 @@ export function sweepBackgroundPlansOnce(tasksDirOverride?: string, fleetPath?: 
         }
       } catch {
         /* defensive */
+      } finally {
+        disposeTrackingWorktree(item);
       }
     } else if (observedRunning) {
       item.everObservedRunning = true;
@@ -300,9 +316,7 @@ export function sweepBackgroundPlansOnce(tasksDirOverride?: string, fleetPath?: 
       }
       if (item.unprovenCheckCount >= MAX_UNPROVEN_SWEEP_RETRIES) {
         activeBackgroundPlans.delete(key);
-        if (item.worktreeHandle) {
-          item.worktreeHandle.dispose().catch(() => {});
-        }
+        disposeTrackingWorktree(item);
         try {
           if (item.plan.agentFilePath && fs.existsSync(item.plan.agentFilePath)) {
             fs.unlinkSync(item.plan.agentFilePath);
