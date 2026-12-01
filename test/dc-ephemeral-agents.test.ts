@@ -248,7 +248,7 @@ test("dc-taxi-dispatcher: leaseTaxi respects preferred account and allocates nex
         type: "ephemeral_subagent",
         sessionId: "sess-1",
         pid: process.pid,
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       "ac02",
       fleetPath,
@@ -266,7 +266,7 @@ test("dc-taxi-dispatcher: leaseTaxi respects preferred account and allocates nex
         type: "ephemeral_subagent",
         sessionId: "sess-2",
         pid: process.pid,
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       "ac02",
       fleetPath,
@@ -284,7 +284,7 @@ test("dc-taxi-dispatcher: leaseTaxi respects preferred account and allocates nex
         type: "ephemeral_subagent",
         sessionId: "sess-3",
         pid: process.pid,
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       undefined,
       fleetPath,
@@ -322,7 +322,7 @@ test("dc-taxi-dispatcher: releaseTaxi sets status to recargando when quota is <5
       type: "ephemeral_subagent",
       sessionId: "sess-critica",
       pid: process.pid,
-      model: "gemini-3.8-flash-high",
+      model: "gemini-3.8-flash-tiered",
       startedAt: Date.now(),
       heartbeatAt: Date.now(),
     };
@@ -332,7 +332,7 @@ test("dc-taxi-dispatcher: releaseTaxi sets status to recargando when quota is <5
       type: "ephemeral_subagent",
       sessionId: "sess-saludable",
       pid: process.pid,
-      model: "gemini-3.8-flash-high",
+      model: "gemini-3.8-flash-tiered",
       startedAt: Date.now(),
       heartbeatAt: Date.now(),
     };
@@ -384,7 +384,7 @@ test("dc-taxi-dispatcher: leaseTaxi ignores recharging units (<60%) and reactiva
       type: "orchestrator",
       sessionId: "orch-sess",
       pid: process.pid,
-      model: "gemini-3.8-flash-high",
+      model: "gemini-3.8-flash-tiered",
       startedAt: Date.now(),
       heartbeatAt: Date.now(),
     };
@@ -397,7 +397,7 @@ test("dc-taxi-dispatcher: leaseTaxi ignores recharging units (<60%) and reactiva
         type: "ephemeral_subagent",
         sessionId: "sub-1",
         pid: process.pid,
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       "ac01",
       fleetPath,
@@ -412,7 +412,7 @@ test("dc-taxi-dispatcher: leaseTaxi ignores recharging units (<60%) and reactiva
         type: "ephemeral_subagent",
         sessionId: "sub-gen",
         pid: process.pid,
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       undefined,
       fleetPath,
@@ -430,7 +430,7 @@ test("dc-taxi-dispatcher: leaseTaxi ignores recharging units (<60%) and reactiva
         type: "ephemeral_subagent",
         sessionId: "sub-2",
         pid: process.pid,
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       "ac01",
       fleetPath,
@@ -602,7 +602,7 @@ test("dc-taxi-dispatcher: acquireOrchestratorTaxi prevents collisions between mu
     // Terminal 1 arranca con ac02
     const res1 = acquireOrchestratorTaxi(
       "sess-term-1",
-      "cpam/ac02/gemini-3.8-flash-high",
+      "cpam/ac02/gemini-3.8-flash-tiered",
       fleetPath,
       process.pid,
       customAccounts,
@@ -611,13 +611,13 @@ test("dc-taxi-dispatcher: acquireOrchestratorTaxi prevents collisions between mu
     assert.ok(res1);
     assert.equal(res1.account, "ac02");
     assert.equal(res1.changed, false);
-    assert.equal(res1.modelId, "cpam/ac02/gemini-3.8-flash-high");
+    assert.equal(res1.modelId, "cpam/ac02/gemini-3.8-flash-tiered");
 
     // Terminal 2 (en otro PID vivo) arranca TAMBIÉN pidiendo ac02 por default
     // Como ac02 está ocupada por Terminal 1, debe auto-reasignar otro taxi libre disponible (ac01 o ac03)
     const res2 = acquireOrchestratorTaxi(
       "sess-term-2",
-      "cpam/ac02/gemini-3.8-flash-high",
+      "cpam/ac02/gemini-3.8-flash-tiered",
       fleetPath,
       process.ppid, // PID vivo del proceso padre
       customAccounts,
@@ -678,7 +678,7 @@ test("dc-taxi-dispatcher: acquireOrchestratorTaxi auto-binds free CPAM taxi when
     assert.equal(resNoModel.changed, true);
     assert.ok(resNoModel.account === "ac01" || resNoModel.account === "ac02");
     assert.notEqual(resNoModel.account, resKimi.account);
-    assert.equal(resNoModel.modelId, `cpam/${resNoModel.account}/gemini-3.8-flash-high`);
+    assert.equal(resNoModel.modelId, `cpam/${resNoModel.account}/gemini-3.8-flash-tiered`);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
@@ -705,7 +705,7 @@ test("dc-taxi-dispatcher: leaseTaxi selects available unit with highest quota", 
         type: "ephemeral_subagent",
         sessionId: "sess-q",
         pid: process.pid,
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       undefined,
       fleetPath,
@@ -750,7 +750,7 @@ test("dc-taxi-dispatcher: leased taxis retain host process.pid without false PID
         type: "ephemeral_subagent",
         sessionId: "sess-real",
         pid: process.pid, // El PID siempre es process.pid del host
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
       },
       "ac01",
       fleetPath,
@@ -801,7 +801,7 @@ test("dc-effort-policy: calibrateEffortForTask respects presets, keywords and pa
 
 test("dc-effort-policy: resolveExecutionModel enforces provider policy and parses account refs", () => {
   // 0. isGeminiModel guard
-  assert.equal(isGeminiModel("gemini-3.8-flash-high"), true);
+  assert.equal(isGeminiModel("gemini-3.8-flash-tiered"), true);
   assert.equal(isGeminiModel("gemini-3-flash"), true);
   assert.equal(isGeminiModel("claude-sonnet-4-6"), false);
   assert.equal(isGeminiModel("gpt-5.5"), false);
@@ -811,7 +811,7 @@ test("dc-effort-policy: resolveExecutionModel enforces provider policy and parse
     config: {
       routing: {
         defaultSubagentProvider: "cpam",
-        defaultSubagentModel: "gemini-3.8-flash-high",
+        defaultSubagentModel: "gemini-3.8-flash-tiered",
         enforceProviderPolicy: "force_gemini",
         fallbackToParent: false,
       },
@@ -822,15 +822,15 @@ test("dc-effort-policy: resolveExecutionModel enforces provider policy and parse
   });
 
   assert.equal(res1.provider, "cpam");
-  assert.equal(res1.baseModelName, "gemini-3.8-flash-high");
+  assert.equal(res1.baseModelName, "gemini-3.8-flash-tiered");
 
-  // 2. Modelo explícito con cuenta cpam/ac03/gemini-3.8-flash-high
+  // 2. Modelo explícito con cuenta cpam/ac03/gemini-3.8-flash-tiered
   const res2 = resolveExecutionModel({
-    requestedModel: "cpam/ac03/gemini-3.8-flash-high",
+    requestedModel: "cpam/ac03/gemini-3.8-flash-tiered",
   });
   assert.equal(res2.provider, "cpam");
   assert.equal(res2.requestedAccount, "ac03");
-  assert.equal(res2.baseModelName, "gemini-3.8-flash-high");
+  assert.equal(res2.baseModelName, "gemini-3.8-flash-tiered");
 
   // 3. Intento de solicitar modelo no-Gemini (ej: Claude) es neutralizado y redirigido a Gemini
   const resClaude = resolveExecutionModel({
@@ -838,7 +838,7 @@ test("dc-effort-policy: resolveExecutionModel enforces provider policy and parse
   });
   assert.equal(resClaude.provider, "cpam");
   assert.equal(resClaude.requestedAccount, "ac04");
-  assert.equal(resClaude.baseModelName, "gemini-3.8-flash-high"); // Salvaguarda de cuotas activada
+  assert.equal(resClaude.baseModelName, "gemini-3.8-flash-tiered"); // Salvaguarda de cuotas activada
 });
 
 test("dc-taxi-history: records trips, bounds history and computes aggregate metrics", () => {
@@ -851,7 +851,7 @@ test("dc-taxi-history: records trips, bounds history and computes aggregate metr
         tripId: "t1",
         account: "ac01",
         passengerType: "ephemeral_subagent",
-        model: "cpam/ac01/gemini-3.8-flash-high",
+        model: "cpam/ac01/gemini-3.8-flash-tiered",
         sessionId: "s1",
         startedAt: 1000,
         endedAt: 6000,
@@ -868,7 +868,7 @@ test("dc-taxi-history: records trips, bounds history and computes aggregate metr
         tripId: "t2",
         account: "ac02",
         passengerType: "ephemeral_subagent",
-        model: "cpam/ac02/gemini-3.8-flash-high",
+        model: "cpam/ac02/gemini-3.8-flash-tiered",
         sessionId: "s1",
         startedAt: 10000,
         endedAt: 14000,
@@ -948,7 +948,7 @@ test("dc-taxi-history: recordTaxiTrip writes atomically with temp file and no le
         tripId: "t-atomic-1",
         account: "ac01",
         passengerType: "ephemeral_subagent",
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
         sessionId: "s1",
         startedAt: 1000,
         endedAt: 2000,
@@ -999,7 +999,7 @@ test("dc-ephemeral-manager: prepareEphemeralAgent and cleanup lifecycle", () => 
     },
     {
       sessionId: "test-sess-lifecycle",
-      parentModel: "cpam/ac05/gemini-3.8-flash-high",
+      parentModel: "cpam/ac05/gemini-3.8-flash-tiered",
       pid: process.pid,
     },
   );
@@ -1073,7 +1073,7 @@ test("dc-ephemeral-tools: dc_ephemeral_agent_run executes with archetype and cle
   let executedAgentName = "";
   const fakeCtx = {
     sessionManager: { getSessionId: () => "sess-archetype-test" },
-    model: { provider: "cpam", id: "ac05/gemini-3.8-flash-high" },
+    model: { provider: "cpam", id: "ac05/gemini-3.8-flash-tiered" },
     executeTool: async (toolName: string, args: any) => {
       executeToolCalled = true;
       executedAgentName = args.agent;
@@ -1112,7 +1112,7 @@ test("dc-ephemeral-tools: dc_ephemeral_agent_run executes subagent atomically an
   let executedAgentName = "";
   const fakeCtx = {
     sessionManager: { getSessionId: () => "sess-atomic-test" },
-    model: { provider: "cpam", id: "ac05/gemini-3.8-flash-high" },
+    model: { provider: "cpam", id: "ac05/gemini-3.8-flash-tiered" },
     executeTool: async (name: string, args: any) => {
       executeToolCalled = true;
       executedAgentName = args.agent;
@@ -1153,7 +1153,7 @@ test("dc-ephemeral-tools: dc_ephemeral_agent_run unwraps real Pi NestedToolOutco
   let executedAgentName = "";
   const fakeCtx = {
     sessionManager: { getSessionId: () => "sess-nested-test" },
-    model: { provider: "cpam", id: "ac01/gemini-3.8-flash-high" },
+    model: { provider: "cpam", id: "ac01/gemini-3.8-flash-tiered" },
     executeTool: async (_name: string, args: any) => {
       executedAgentName = args.agent;
       // Simular exactamente la estructura NestedToolOutcome que retorna Pi nativo
@@ -1202,7 +1202,7 @@ test("dc-ephemeral-tools: mode background does not destroy agent file nor releas
   const testSessionId = `sess-bg-isolation-${Date.now()}`;
   const fakeCtx = {
     sessionManager: { getSessionId: () => testSessionId },
-    model: { provider: "cpam", id: "ac02/gemini-3.8-flash-high" },
+    model: { provider: "cpam", id: "ac02/gemini-3.8-flash-tiered" },
     executeTool: async (name: string, args: any) => {
       assert.equal(name, "subagent_run");
       assert.equal(args.mode, "background");
@@ -1276,7 +1276,7 @@ test("dc-ephemeral-tools: token usage and costEstimated from subagent_run propag
   const testSessionId = `sess-tokens-test-${Date.now()}`;
   const fakeCtx = {
     sessionManager: { getSessionId: () => testSessionId },
-    model: { provider: "cpam", id: "ac03/gemini-3.8-flash-high" },
+    model: { provider: "cpam", id: "ac03/gemini-3.8-flash-tiered" },
     executeTool: async (name: string, args: any) => {
       assert.equal(name, "subagent_run");
       executedAgentName = args.agent;
@@ -1636,7 +1636,7 @@ test("dc-ephemeral-manager: assembleLegoAgentPlan builds archetypes and custom l
     archetype: "dc-odd-worker",
   });
   assert.equal(workerPlan.archetype, "dc-odd-worker");
-  assert.equal(workerPlan.recommendedModel, "gemini-3.8-flash-high");
+  assert.equal(workerPlan.recommendedModel, "gemini-3.8-flash-tiered");
   assert.equal(workerPlan.defaultEffort, "high");
   assert.ok(workerPlan.tools.includes("read"));
   assert.ok(workerPlan.tools.includes("edit"));
@@ -1719,7 +1719,7 @@ test("dc-ephemeral-manager: assembleLegoAgentPlan builds archetypes and custom l
     },
     {
       sessionId: "test-sess-lego",
-      parentModel: "cpam/ac05/gemini-3.8-flash-high",
+      parentModel: "cpam/ac05/gemini-3.8-flash-tiered",
       pid: process.pid,
     },
   );
@@ -1758,7 +1758,7 @@ test("dc-ephemeral-tools: dc_ephemeral_batch_run executes multiple tasks in para
   const dispatchedAgents: string[] = [];
   const fakeCtx = {
     sessionManager: { getSessionId: () => "sess-batch-test" },
-    model: { provider: "cpam", id: "ac01/gemini-3.8-flash-high" },
+    model: { provider: "cpam", id: "ac01/gemini-3.8-flash-tiered" },
     executeTool: async (name: string, args: any) => {
       assert.equal(name, "subagent_run");
       dispatchedAgents.push(args.agent);
@@ -1987,7 +1987,7 @@ test("dc-ephemeral-tools: ensureBackgroundSweeper emits heartbeatTaxi every 5s f
     leasedAccount: "ac01",
     agentFilePath: path.join(tempDir, "dc-sub-sweeper-test.md"),
     ephemeralId: `ephem-${Date.now()}`,
-    fullModelRef: "cpam/ac01/gemini-3.8-flash-high",
+    fullModelRef: "cpam/ac01/gemini-3.8-flash-tiered",
     mode: "background" as const,
   } as any;
 
@@ -1998,7 +1998,7 @@ test("dc-ephemeral-tools: ensureBackgroundSweeper emits heartbeatTaxi every 5s f
     type: "ephemeral_subagent",
     sessionId: "sess-heartbeat",
     pid: process.pid,
-    model: "gemini-3.8-flash-high",
+    model: "gemini-3.8-flash-tiered",
     startedAt: initialTimestamp,
     heartbeatAt: initialTimestamp,
     agentName: mockPlan.agentName,
@@ -2055,7 +2055,7 @@ test("dc-ephemeral-tools: dc_ephemeral_batch_run in background mode registers al
 
   const fakeCtx = {
     sessionManager: { getSessionId: () => batchTestSessionId },
-    model: { provider: "cpam", id: "ac01/gemini-3.8-flash-high" },
+    model: { provider: "cpam", id: "ac01/gemini-3.8-flash-tiered" },
     executeTool: async (name: string, args: any) => {
       assert.equal(name, "subagent_run");
       assert.equal(args.mode, "background");
@@ -2153,7 +2153,7 @@ test("dc-taxi-dispatcher: assigns unique plates to orchestrator and leased taxis
     // 1. acquireOrchestratorTaxi assigns DC-HOST-${pid}
     const orcRes = acquireOrchestratorTaxi(
       "sess-orc-plate",
-      "cpam/ac01/gemini-3.8-flash-high",
+      "cpam/ac01/gemini-3.8-flash-tiered",
       fleetPath,
       99999,
       customAccounts,
@@ -2252,7 +2252,7 @@ test("dc-taxis-panel: renders updated vehicular telemetry labels (Pasajero, Circ
       type: "ephemeral_subagent",
       sessionId: "sess-test-panel",
       pid: 54321,
-      model: "cpam/ac03/gemini-3.8-flash-high",
+      model: "cpam/ac03/gemini-3.8-flash-tiered",
       taskLabel: "Ruta de prueba vehicular",
       plate: "DC-TEST99",
       tokens: 4500,
@@ -2267,7 +2267,7 @@ test("dc-taxis-panel: renders updated vehicular telemetry labels (Pasajero, Circ
   // 1. Verificar nuevas etiquetas
   assert.ok(renderedLines.some((l: string) => l.includes("Pasajero:")), "Debe contener etiqueta Pasajero:");
   assert.ok(renderedLines.some((l: string) => l.includes("Circuito:") && l.includes("Ruta de prueba vehicular")), "Debe contener etiqueta Circuito:");
-  assert.ok(renderedLines.some((l: string) => l.includes("Conductor:") && l.includes("gemini-3.8-flash-high")), "Debe contener etiqueta Conductor:");
+  assert.ok(renderedLines.some((l: string) => l.includes("Conductor:") && l.includes("gemini-3.8-flash-tiered")), "Debe contener etiqueta Conductor:");
   assert.ok(renderedLines.some((l: string) => l.includes("Placa:") && l.includes("DC-TEST99")), "Debe contener etiqueta Placa con matricula DC-*");
   assert.ok(renderedLines.some((l: string) => l.includes("Taxímetro:") && l.includes("15s") && l.includes("4500") && l.includes("0.0035")), "Debe contener etiqueta Taxímetro con duración, tokens y costo");
 
@@ -2291,7 +2291,7 @@ test("dc-sidebar-status-card: createTaxiUnitRows separates Placa DC-* and Taxime
       type: "ephemeral_subagent" as const,
       sessionId: "sess-sidebar-test",
       pid: 67890,
-      model: "cpam/ac02/gemini-3.8-flash-high",
+      model: "cpam/ac02/gemini-3.8-flash-tiered",
       taskLabel: "Refactorización de telemetría vehicular",
       plate: "DC-SIDE99",
       tokens: 3500,
@@ -2308,7 +2308,7 @@ test("dc-sidebar-status-card: createTaxiUnitRows separates Placa DC-* and Taxime
   // Verificar Pasajero, Circuito, Conductor, Placa, Taxímetro
   assert.ok(renderedRows.some((l: string) => l.includes("Pasajero:") && l.includes("efímero")), "Debe renderizar Pasajero con rol");
   assert.ok(renderedRows.some((l: string) => l.includes("Circuito:") && l.includes("Refactorización")), "Debe renderizar Circuito con taskShort");
-  assert.ok(renderedRows.some((l: string) => l.includes("Conductor:") && l.includes("gemini-3.8-flash-high")), "Debe renderizar Conductor con modelClean");
+  assert.ok(renderedRows.some((l: string) => l.includes("Conductor:") && l.includes("gemini-3.8-flash-tiered")), "Debe renderizar Conductor con modelClean");
   assert.ok(renderedRows.some((l: string) => l.includes("Placa:") && l.includes("DC-SIDE99")), "Debe renderizar Placa con prefijo DC-*");
   assert.ok(renderedRows.some((l: string) => l.includes("Taxímetro:") && l.includes("25s") && l.includes("3.5k")), "Debe renderizar Taxímetro con tiempo y tokens formateados");
 
@@ -2320,7 +2320,7 @@ test("dc-sidebar-status-card: createTaxiUnitRows separates Placa DC-* and Taxime
       type: "orchestrator" as const,
       sessionId: "sess-orc-fallback",
       pid: 12345,
-      model: "cpam/ac01/gemini-3.8-flash-high",
+      model: "cpam/ac01/gemini-3.8-flash-tiered",
       taskLabel: "Orquestador activo",
       startedAt: Date.now() - 5000,
       heartbeatAt: Date.now(),
@@ -2346,7 +2346,7 @@ test("MÓDULO A: releaseTaxi orchestrator immunity blocks unauthorized release a
       type: "orchestrator",
       sessionId: "orch-master-session",
       pid: process.pid,
-      model: "cpam/ac01/gemini-3.8-flash-high",
+      model: "cpam/ac01/gemini-3.8-flash-tiered",
       taskLabel: "Sesión Principal",
       plate: `DC-HOST-${process.pid}`,
       startedAt: Date.now(),
@@ -2422,7 +2422,7 @@ test("MÓDULO A: leaseAvailableTaxis allocates N free units dynamically without 
         sessionId: `batch-sess-${idx}`,
         pid: process.pid,
         taskLabel: `Subtarea paralela #${idx + 1}`,
-        model: "cpam/ac-dyn/gemini-3.8-flash-high",
+        model: "cpam/ac-dyn/gemini-3.8-flash-tiered",
       }),
       fleetPath,
       300000,
@@ -2669,7 +2669,7 @@ test("MÓDULO B: handleTurnEndForWorkshop sends taxi to workshop upon provider a
       type: "orchestrator",
       sessionId: "orch-turn-error-sess",
       pid: process.pid,
-      model: "cpam/ac05/gemini-3.8-flash-high",
+      model: "cpam/ac05/gemini-3.8-flash-tiered",
       startedAt: Date.now(),
       heartbeatAt: Date.now(),
     };
@@ -2691,7 +2691,7 @@ test("MÓDULO B: handleTurnEndForWorkshop sends taxi to workshop upon provider a
     const ctx = {
       model: {
         provider: "cpam",
-        id: "ac05/gemini-3.8-flash-high",
+        id: "ac05/gemini-3.8-flash-tiered",
       },
       sessionManager: {
         getSessionId: () => "orch-turn-error-sess",
@@ -2789,7 +2789,7 @@ test("MÓDULO C: executeTaxiHandover leases new unit avoiding occupied/workshop,
     type: "ephemeral_subagent",
     sessionId: "sess-handover-test",
     pid: process.pid,
-    model: "cpam/ac01/gemini-3.8-flash-high",
+    model: "cpam/ac01/gemini-3.8-flash-tiered",
     taskId: "task-handover-01",
     agentName: "dc-sub-worker-handover",
     startedAt: Date.now() - 50_000,
@@ -2826,7 +2826,7 @@ test("MÓDULO C: executeTaxiHandover leases new unit avoiding occupied/workshop,
   fs.writeFileSync(agentFilePath, [
     "---",
     "name: dc-sub-worker-handover",
-    "model: cpam/ac01/gemini-3.8-flash-high",
+    "model: cpam/ac01/gemini-3.8-flash-tiered",
     "effort: high",
     "mode: background",
     "---",
@@ -2862,7 +2862,7 @@ test("MÓDULO C: executeTaxiHandover leases new unit avoiding occupied/workshop,
     agentName: "dc-sub-worker-handover",
     agentFilePath,
     leasedAccount: "ac01",
-    fullModelRef: "cpam/ac01/gemini-3.8-flash-high",
+    fullModelRef: "cpam/ac01/gemini-3.8-flash-tiered",
     effectiveEffort: "high" as const,
     tools: ["read", "write"],
     mode: "task" as const,
@@ -2904,7 +2904,7 @@ test("MÓDULO C: executeTaxiHandover leases new unit avoiding occupied/workshop,
 
     // Verificar actualización del archivo de definición del agente y enriquecimiento de seedContext
     const agentContent = fs.readFileSync(agentFilePath, "utf8");
-    assert.ok(agentContent.includes("model: cpam/ac06/gemini-3.8-flash-high"));
+    assert.ok(agentContent.includes("model: cpam/ac06/gemini-3.8-flash-tiered"));
     assert.ok(agentContent.includes("Taxi Handover Packet"));
     assert.ok(agentContent.includes("Fases 1 y 2 ejecutadas"));
 
@@ -2931,7 +2931,7 @@ test("MÓDULO C: executeTaxiHandover releases previous taxi to 'recargando' when
     type: "ephemeral_subagent",
     sessionId: "sess-quota-ho",
     pid: process.pid,
-    model: "cpam/ac01/gemini-3.8-flash-high",
+    model: "cpam/ac01/gemini-3.8-flash-tiered",
     taskId: "task-quota-ho",
     agentName: "dc-sub-quota",
     startedAt: Date.now(),
@@ -2945,7 +2945,7 @@ test("MÓDULO C: executeTaxiHandover releases previous taxi to 'recargando' when
     agentName: "dc-sub-quota",
     agentFilePath: path.join(tempDir, "dc-sub-quota.md"),
     leasedAccount: "ac01",
-    fullModelRef: "cpam/ac01/gemini-3.8-flash-high",
+    fullModelRef: "cpam/ac01/gemini-3.8-flash-tiered",
     effectiveEffort: "high" as const,
     tools: ["read"],
     mode: "task" as const,
@@ -2993,7 +2993,7 @@ test("MÓDULO C: sweepBackgroundPlansOnce evaluates and executes taxi handover t
     type: "ephemeral_subagent",
     sessionId: "sess-sweep-ho",
     pid: process.pid,
-    model: "cpam/ac01/gemini-3.8-flash-high",
+    model: "cpam/ac01/gemini-3.8-flash-tiered",
     agentName: "dc-sub-sweep-ho",
     taskId: testTaskId,
     startedAt: Date.now() - 60_000,
@@ -3006,7 +3006,7 @@ test("MÓDULO C: sweepBackgroundPlansOnce evaluates and executes taxi handover t
   fs.writeFileSync(agentFilePath, [
     "---",
     "name: dc-sub-sweep-ho",
-    "model: cpam/ac01/gemini-3.8-flash-high",
+    "model: cpam/ac01/gemini-3.8-flash-tiered",
     "---",
     "# System Prompt",
     "Tarea continua."
@@ -3028,7 +3028,7 @@ test("MÓDULO C: sweepBackgroundPlansOnce evaluates and executes taxi handover t
     agentName: "dc-sub-sweep-ho",
     agentFilePath,
     leasedAccount: "ac01",
-    fullModelRef: "cpam/ac01/gemini-3.8-flash-high",
+    fullModelRef: "cpam/ac01/gemini-3.8-flash-tiered",
     effectiveEffort: "high" as const,
     tools: ["read"],
     mode: "background" as const,
@@ -3135,7 +3135,7 @@ test("MÓDULO D: updateTaxiPassengerUsage actualiza tokens y costo atómicamente
       type: "orchestrator",
       sessionId: "orch-usage-sess",
       pid: process.pid,
-      model: "cpam/ac01/gemini-3.8-flash-high",
+      model: "cpam/ac01/gemini-3.8-flash-tiered",
       taskLabel: "Sesión Principal",
       plate: "DC-USAGE-01",
       startedAt: Date.now() - 10_000,
@@ -3176,7 +3176,7 @@ test("MÓDULO D: Formato vehicular enriquecido del Taxímetro en Sidebar y Panel
       type: "orchestrator" as const,
       sessionId: "sess-taximeter-1",
       pid: 1234,
-      model: "cpam/ac01/gemini-3.8-flash-high",
+      model: "cpam/ac01/gemini-3.8-flash-tiered",
       taskLabel: "Orquestación",
       plate: "DC-HOST-1234",
       tokens: 147_000,
@@ -3200,7 +3200,7 @@ test("MÓDULO D: Formato vehicular enriquecido del Taxímetro en Sidebar y Panel
       type: "orchestrator" as const,
       sessionId: "sess-taximeter-2",
       pid: 5678,
-      model: "cpam/ac02/gemini-3.8-flash-high",
+      model: "cpam/ac02/gemini-3.8-flash-tiered",
       tokens: 45_000,
       startedAt: Date.now() - 30_000,
       heartbeatAt: Date.now(),
@@ -3257,7 +3257,7 @@ test("MÓDULO D: Relevo automático del orquestador ante cuota < 10%", async () 
       type: "orchestrator",
       sessionId: "orch-ho-sess",
       pid: process.pid,
-      model: "cpam/ac01/gemini-3.8-flash-high",
+      model: "cpam/ac01/gemini-3.8-flash-tiered",
       taskLabel: "Sesión Principal",
       plate: `DC-HOST-${process.pid}`,
       startedAt: Date.now() - 30_000,
@@ -3268,7 +3268,7 @@ test("MÓDULO D: Relevo automático del orquestador ante cuota < 10%", async () 
     const mockCtx = {
       hasUI: true,
       mode: "tui",
-      model: { provider: "cpam", id: "ac01/gemini-3.8-flash-high" },
+      model: { provider: "cpam", id: "ac01/gemini-3.8-flash-tiered" },
       sessionManager: { getSessionId: () => "orch-ho-sess" },
     } as any;
 
@@ -3309,7 +3309,7 @@ test("MÓDULO D: Relevo automático del orquestador ante cuota < 10%", async () 
       },
     };
     mockCtx.modelRegistry = {
-      getAvailable: async () => [{ provider: "cpam", id: "ac02/gemini-3.8-flash-high" }],
+      getAvailable: async () => [{ provider: "cpam", id: "ac02/gemini-3.8-flash-tiered" }],
       find: (_p: string, id: string) => ({ provider: "cpam", id }),
     };
 
@@ -3342,7 +3342,7 @@ test("MÓDULO E: Supervisor Pre-Vuelo del Orquestador (before_agent_start Quota 
       type: "orchestrator",
       sessionId: "orch-preflight-sess",
       pid: process.pid,
-      model: "cpam/ac01/gemini-3.8-flash-high",
+      model: "cpam/ac01/gemini-3.8-flash-tiered",
       taskLabel: "Sesión Principal",
       plate: `DC-HOST-${process.pid}`,
       startedAt: Date.now() - 5_000,
@@ -3360,10 +3360,10 @@ test("MÓDULO E: Supervisor Pre-Vuelo del Orquestador (before_agent_start Quota 
     const mockCtx = {
       hasUI: true,
       mode: "tui",
-      model: { provider: "cpam", id: "ac01/gemini-3.8-flash-high" },
+      model: { provider: "cpam", id: "ac01/gemini-3.8-flash-tiered" },
       sessionManager: { getSessionId: () => "orch-preflight-sess" },
       modelRegistry: {
-        getAvailable: async () => [{ provider: "cpam", id: "ac02/gemini-3.8-flash-high" }],
+        getAvailable: async () => [{ provider: "cpam", id: "ac02/gemini-3.8-flash-tiered" }],
         find: (_p: string, id: string) => ({ provider: "cpam", id }),
       },
     } as any;
@@ -3381,7 +3381,7 @@ test("MÓDULO E: Supervisor Pre-Vuelo del Orquestador (before_agent_start Quota 
     assert.equal(resPreFlight.previousAccount, "ac01");
     assert.equal(resPreFlight.newAccount, "ac02");
     assert.ok(switchedModel, "setModel debe ser invocado para cambiar el modelo en caliente");
-    assert.equal(switchedModel.id, "ac02/gemini-3.8-flash-high");
+    assert.equal(switchedModel.id, "ac02/gemini-3.8-flash-tiered");
 
     const stFinal = loadFleetState(fleetPath, customAccounts);
     assert.equal(stFinal.fleet["ac01"].status, "recargando");
@@ -3450,7 +3450,7 @@ test("MÓDULO E: Relevo de taxi preserva el mismo modelo base (ej: claude-sonnet
   }
 });
 
-test("MÓDULO E: Fallback a gemini-3.8-flash-high con effort medium cuando la flota está saturada", async () => {
+test("MÓDULO E: Fallback a gemini-3.8-flash-tiered con effort medium cuando la flota está saturada", async () => {
   const tempDir = createTempDir("orch-fallback-gemini");
   const fleetPath = path.join(tempDir, "dc-taxis.json");
 
@@ -3488,9 +3488,9 @@ test("MÓDULO E: Fallback a gemini-3.8-flash-high con effort medium cuando la fl
       model: { provider: "cpam", id: "ac01/claude-sonnet-4-6" },
       sessionManager: { getSessionId: () => "orch-sess-sat" },
       modelRegistry: {
-        getAvailable: async () => [{ provider: "cpam", id: "ac01/gemini-3.8-flash-high" }],
+        getAvailable: async () => [{ provider: "cpam", id: "ac01/gemini-3.8-flash-tiered" }],
         find: (_p: string, id: string) => {
-          if (id === "ac01/gemini-3.8-flash-high") return { provider: "cpam", id };
+          if (id === "ac01/gemini-3.8-flash-tiered") return { provider: "cpam", id };
           return undefined;
         },
       },
@@ -3507,8 +3507,8 @@ test("MÓDULO E: Fallback a gemini-3.8-flash-high con effort medium cuando la fl
     const res = await handleOrchestratorQuotaHandover(mockCtx, mockPi, fleetPath, mockQuotaCritical);
     assert.equal(res.performed, true);
     assert.ok(switchedModel);
-    assert.equal(switchedModel.id, "ac01/gemini-3.8-flash-high");
-    assert.equal(thinkingLevelSet, "medium", "Debe fijar effort medium al cambiar a gemini-3.8-flash-high");
+    assert.equal(switchedModel.id, "ac01/gemini-3.8-flash-tiered");
+    assert.equal(thinkingLevelSet, "medium", "Debe fijar effort medium al cambiar a gemini-3.8-flash-tiered");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
@@ -3527,7 +3527,7 @@ test("parallel saturated fallback never switches to an unreserved account", asyn
     const result = await handleOrchestratorQuotaHandover({ hasUI: true, mode: "tui",
       model: { provider: "cpam", id: "ac01/claude-sonnet-4-6" },
       sessionManager: { getSessionId: () => "foreign-fallback" },
-      modelRegistry: { find: () => undefined, getAvailable: async () => [{ provider: "cpam", id: "ac02/gemini-3.8-flash-high" }] },
+      modelRegistry: { find: () => undefined, getAvailable: async () => [{ provider: "cpam", id: "ac02/gemini-3.8-flash-tiered" }] },
     } as any, { setModel: async () => { calls++; return true; } } as any, fleetPath,
     () => ({ account: "ac01", claude5hPct: 2, gemini5hPct: 80, geminiWeeklyPct: 80, lastChecked: Date.now() }));
     assert.equal(result.performed, false);
@@ -3553,7 +3553,7 @@ test("MÓDULO E: acquireOrchestratorTaxi selecciona la unidad libre con mayor cu
     // Direct test de acquireOrchestratorTaxi con un modelo que busca nueva cuenta
     const res = acquireOrchestratorTaxi(
       "new-sess-highest",
-      "cpam/ac01/gemini-3.8-flash-high",
+      "cpam/ac01/gemini-3.8-flash-tiered",
       fleetPath,
       process.pid,
       customAccounts,
@@ -3640,7 +3640,7 @@ test("FINDING DISPATCHER: Ephemeral worker with LIVE parent PID must NOT be reap
     sessionId: "sess-live-parent",
     pid: process.pid, // Live parent PID!
     plate: "DC-LIVE-PID-1",
-    model: "gemini-3.8-flash-high",
+    model: "gemini-3.8-flash-tiered",
     taskLabel: "Subagente en ejecución",
     startedAt: pastHeartbeat,
     heartbeatAt: pastHeartbeat,
@@ -3683,7 +3683,7 @@ test("FINDING DISPATCHER: Ephemeral worker with LIVE parent PID must NOT be reap
         sessionId: "sess-second",
         pid: process.pid,
         agentName: "dc-sub-second",
-        model: "gemini-3.8-flash-high",
+        model: "gemini-3.8-flash-tiered",
         taskLabel: "Second worker",
       },
       undefined,
@@ -3714,7 +3714,7 @@ test("dc-ephemeral-tools: sweepBackgroundPlansOnce purges permanently missing/in
     leasedAccount: "ac01",
     agentFilePath: path.join(tempDir, "dc-sub-purge.md"),
     plate: "DC-PURGE1",
-    fullModelRef: "cpam/ac01/gemini-3.8-flash-high",
+    fullModelRef: "cpam/ac01/gemini-3.8-flash-tiered",
     mode: "background",
   };
   fs.writeFileSync(mockPlan.agentFilePath, "# test", "utf8");

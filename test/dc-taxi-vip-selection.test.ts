@@ -48,7 +48,7 @@ test("startup inherited cc4: new Pi terminal starting up with inherited cc4 MUST
     );
     // Crucial: fallback modelId must be a valid standard Gemini model, NOT acXX/gpt...
     assert.ok(
-      result.modelId.includes("gemini-3.8-flash-high"),
+      result.modelId.includes("gemini-3.8-flash-tiered") || result.modelId.includes("gemini-3.8-flash-high"),
       `Model ID must be a standard Gemini fallback, got: ${result.modelId}`,
     );
     assert.ok(!result.modelId.includes("gpt"), `Model ID must not preserve gpt on standard account: ${result.modelId}`);

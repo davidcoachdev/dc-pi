@@ -502,7 +502,7 @@ export class DcTaxisPanel implements Component {
 
       lines.push(`  Pasajero:         ${th.bold(pType)}`);
       lines.push(`  Circuito:         ${th.bold(p.taskLabel || "Tarea interactiva")}`);
-      lines.push(`  Conductor:        ${th.fg("accent", p.model || "gemini-3.8-flash-high")}`);
+      lines.push(`  Conductor:        ${th.fg("accent", p.model || "gemini-3.8-flash-tiered")}`);
       const plateStr = p.plate || `DC-${p.pid}`;
       lines.push(`  Placa:            ${th.bold(plateStr)}`);
 

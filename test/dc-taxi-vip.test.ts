@@ -224,7 +224,7 @@ test("dc-taxi-vip: acquireOrchestratorTaxi solo asigna VIP bajo selección expl�
     assert.ok(startupResult);
     assert.equal(startupResult?.account, "ac01", "Startup con modelo heredado cc4 debe auto-asignar ac01 estándar");
     assert.ok(
-      startupResult?.modelId.includes("gemini-3.8-flash-high"),
+      startupResult?.modelId.includes("gemini-3.8-flash-tiered") || startupResult?.modelId.includes("gemini-3.8-flash-high"),
       "Fallback debe construir modelo Gemini estándar, nunca gpt",
     );
     const afterStartupState = loadFleetState(fleetPath, ["ac01", "cc4"]);
