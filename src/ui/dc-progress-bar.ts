@@ -132,6 +132,10 @@ export class DcProgressBar implements Component {
     }
   }
 
+  public dispose(): void {
+    this.destroy();
+  }
+
   public invalidate(): void {}
 
   public format(label?: string, spinnerIdx?: number): string {

@@ -171,10 +171,18 @@ export function getDcSentinelPaths(): DcSentinelPaths {
     }
   } catch { /* best-effort */ }
 
+  const catalogueDb = path.join(dir, "catalogue.db");
+  const legacyCatalogueDb = path.join(getDcStudioDir(), "sentinel-shared.db");
+  try {
+    if (!fs.existsSync(catalogueDb) && fs.existsSync(legacyCatalogueDb)) {
+      fs.copyFileSync(legacyCatalogueDb, catalogueDb);
+    }
+  } catch { /* best-effort */ }
+
   return {
     dir,
     config,
-    catalogueDb: path.join(dir, "catalogue.db"),
+    catalogueDb,
     sessionsDir,
   };
 }
@@ -214,6 +222,7 @@ export function getDcSidebarPaths(): DcSidebarPaths {
 export interface DcAgentsPaths {
   dir: string;
   config: string;
+  collaboratorsDb: string;
   worktreesDir: string;
   receiptsDir: string;
   questionsDir: string;
@@ -259,12 +268,21 @@ export function getDcAgentsPaths(): DcAgentsPaths {
     }
   } catch { /* best-effort */ }
 
+  const collaboratorsDb = path.join(dir, "collaborators.db");
+  const legacyCollaboratorsDb = path.join(dcStudioDir, "dc-collaborators.db");
+  try {
+    if (!fs.existsSync(collaboratorsDb) && fs.existsSync(legacyCollaboratorsDb)) {
+      fs.copyFileSync(legacyCollaboratorsDb, collaboratorsDb);
+    }
+  } catch { /* best-effort */ }
+
   migrateLegacyJsonFiles(path.join(dcStudioDir, "questions"), questionsDir);
   migrateLegacyJsonFiles(path.join(dcStudioDir, "answers"), answersDir);
 
   return {
     dir,
     config,
+    collaboratorsDb,
     worktreesDir,
     receiptsDir,
     questionsDir,

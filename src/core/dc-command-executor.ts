@@ -1,12 +1,19 @@
-import { InteractiveMode, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { dcNotifier } from "../integrations/dc-notify/dc-notifier.ts";
 
 export const G_INTERACTIVE = Symbol.for("dc.interactive-mode");
 const INTERCEPTED = Symbol.for("dc.command-executor.intercepted");
 
-// Capturar de forma limpia la instancia activa de InteractiveMode
+export interface CommandExtensionContext {
+  extensionRunner?: any;
+  session?: any;
+  ui?: any;
+  [key: string]: any;
+}
+
+// Capturar de forma limpia la instancia activa de InteractiveMode si existe en runtime
 try {
-  const proto = (InteractiveMode as any)?.prototype;
+  const ctor = (globalThis as any).InteractiveMode;
+  const proto = ctor?.prototype;
   if (proto && !proto[INTERCEPTED]) {
     proto[INTERCEPTED] = true;
 
@@ -35,7 +42,7 @@ try {
  * utilizando el mecanismo oficial de prompt del AgentSession o el handler de comando registrado.
  */
 export async function executeSlashCommand(
-  ctx: ExtensionContext | undefined,
+  ctx: CommandExtensionContext | undefined,
   commandWithSlash: string,
   title: string,
 ): Promise<boolean> {
@@ -58,7 +65,7 @@ export async function executeSlashCommand(
     }
   } catch (e: any) {
     if (ctx) {
-      dcNotifier.notify(ctx, title, `Error al ejecutar ${commandWithSlash}: ${e?.message ?? e}`, "error");
+      dcNotifier.notify(ctx as any, title, `Error al ejecutar ${commandWithSlash}: ${e?.message ?? e}`, "error");
     }
     return false;
   }
@@ -72,7 +79,7 @@ export async function executeSlashCommand(
     }
   } catch (e: any) {
     if (ctx) {
-      dcNotifier.notify(ctx, title, `Error al ejecutar ${commandWithSlash}: ${e?.message ?? e}`, "error");
+      dcNotifier.notify(ctx as any, title, `Error al ejecutar ${commandWithSlash}: ${e?.message ?? e}`, "error");
     }
     return false;
   }
@@ -80,7 +87,7 @@ export async function executeSlashCommand(
   // 3. Si no se pudo ejecutar, notificar claramente el error
   if (ctx) {
     dcNotifier.notify(
-      ctx,
+      ctx as any,
       title,
       `No se pudo abrir ${commandWithSlash}. El comando no está disponible en esta sesión.`,
       "error",

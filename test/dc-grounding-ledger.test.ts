@@ -232,9 +232,9 @@ test("dc-grounding-ledger: interceptor usa el badge UNGROUNDED para FLAGGED", as
   const originalNotifyHerdr = dcNotifier.notifyHerdr;
 
   let notifiedTitle = "";
-  uninstallSubagentInboxInterceptor();
+  uninstallSubagentInboxInterceptor(agentSessionModule.AgentSession);
   proto.sendCustomMessage = async function (): Promise<void> {};
-  installSubagentInboxInterceptor();
+  installSubagentInboxInterceptor(agentSessionModule.AgentSession);
   dcNotifier.notifyHerdr = (title: string): boolean => {
     notifiedTitle = title;
     return true;
@@ -267,7 +267,7 @@ test("dc-grounding-ledger: interceptor usa el badge UNGROUNDED para FLAGGED", as
     );
   } finally {
     dcNotifier.notifyHerdr = originalNotifyHerdr;
-    uninstallSubagentInboxInterceptor();
+    uninstallSubagentInboxInterceptor(agentSessionModule.AgentSession);
     proto.sendCustomMessage = originalSend;
     subagentInboxManager.clear();
     clearGroundingLedger();

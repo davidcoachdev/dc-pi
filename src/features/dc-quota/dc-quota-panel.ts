@@ -161,6 +161,10 @@ export class DcQuotaPanel implements Component {
     this.stopLoadingAnim();
   }
 
+  public dispose(): void {
+    this.destroy();
+  }
+
   getFilteredSections(): QuotaSection[] {
     const q = this.searchInput.getQuery().trim().toLowerCase();
     if (!q) return this.sections;

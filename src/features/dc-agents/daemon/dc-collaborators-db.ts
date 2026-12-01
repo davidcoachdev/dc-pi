@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getDcStudioDir } from "../../../core/dc-paths.ts";
+import { getDcStudioDir, getDcAgentsPaths } from "../../../core/dc-paths.ts";
 
 export type CollaboratorStatus = "ALLOW" | "BLOCK" | "PENDING";
 export type CollaboratorRole = "OWNER" | "MAINTAINER" | "CONTRIBUTOR" | "EXTERNAL";
@@ -36,8 +36,7 @@ export class CollaboratorsDatabase {
       this.dbPath = ":memory:";
       this.db = new DatabaseSync(":memory:");
     } else {
-      const studioDir = getDcStudioDir();
-      this.dbPath = dbPathOrInMemory || path.join(studioDir, "dc-collaborators.db");
+      this.dbPath = dbPathOrInMemory || getDcAgentsPaths().collaboratorsDb;
       const parentDir = path.dirname(this.dbPath);
       if (!fs.existsSync(parentDir)) {
         fs.mkdirSync(parentDir, { recursive: true });
@@ -291,4 +290,11 @@ export function getCollaboratorsDatabase(): CollaboratorsDatabase {
     activeCollabDb = new CollaboratorsDatabase();
   }
   return activeCollabDb;
+}
+
+export function closeCollaboratorsDatabase(): void {
+  if (activeCollabDb) {
+    activeCollabDb.close();
+    activeCollabDb = undefined;
+  }
 }

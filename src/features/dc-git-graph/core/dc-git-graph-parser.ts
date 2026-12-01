@@ -1,5 +1,5 @@
 import type { GitGraphCommit, GitGraphCommitKind, GitGraphData, GitGraphRow, GitGraphWorkingTreeStatus } from "./dc-git-graph-types.ts";
-import { getCommitTypeInfo } from "./dc-git-diff-formatter.ts";
+import { getCommitTypeInfo } from "./dc-commit-types.ts";
 
 export const COMMIT_REC_MARKER = "COMMIT_REC:";
 

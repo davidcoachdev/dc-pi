@@ -1,4 +1,7 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+export interface ExtensionAPILike {
+  on(event: string, handler: (...args: any[]) => void | Promise<void>): void;
+  [key: string]: any;
+}
 
 export type AgentState =
   | "idle"        // feliz / listo en reposo
@@ -119,7 +122,7 @@ export class AgentVisualStateStore {
    * Re-activates the store if it was previously disposed so the singleton
    * survives session_shutdown -> session_start cycles cleanly.
    */
-  bind(pi: ExtensionAPI): () => void {
+  bind(pi: ExtensionAPILike): () => void {
     if (this.disposed) {
       this.disposed = false;
       this.toolsRunning = 0;

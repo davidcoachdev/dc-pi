@@ -1,4 +1,3 @@
-import { AgentSession } from "@earendil-works/pi-coding-agent";
 import { dcNotifier } from "../../../integrations/dc-notify/dc-notifier.ts";
 import {
   auditReportGrounding,
@@ -90,6 +89,17 @@ class SubagentInboxManager {
 
 export const subagentInboxManager = new SubagentInboxManager();
 
+function resolveAgentSessionProto(sessionCtor?: any): Record<string | symbol, any> | undefined {
+  if (sessionCtor?.prototype) return sessionCtor.prototype;
+  if ((globalThis as any)?.AgentSession?.prototype) return (globalThis as any).AgentSession.prototype;
+  try {
+    const ctor = (globalThis as any)?.__pi_agent_session__ || (typeof require === "function" ? require("@earendil-works/pi-coding-agent")?.AgentSession : undefined);
+    return ctor?.prototype;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Parchea AgentSession.prototype.sendCustomMessage para interceptar los mensajes de tipo
  * `gentle-agents.wake` o completions de subagentes en background.
@@ -99,8 +109,8 @@ export const subagentInboxManager = new SubagentInboxManager();
  * emite un aviso visual sobrio (toast/notificación) y deposita el mensaje en el historial
  * con `triggerTurn: false`.
  */
-export function installSubagentInboxInterceptor(): boolean {
-  const proto = (AgentSession as any)?.prototype as Record<string | symbol, any> | undefined;
+export function installSubagentInboxInterceptor(sessionCtor?: any): boolean {
+  const proto = resolveAgentSessionProto(sessionCtor);
   if (!proto) return false;
 
   if (proto[PASSIVE_INBOX_PATCHED]) {
@@ -177,8 +187,8 @@ export function installSubagentInboxInterceptor(): boolean {
   return true;
 }
 
-export function uninstallSubagentInboxInterceptor(): void {
-  const proto = (AgentSession as any)?.prototype as Record<string | symbol, any> | undefined;
+export function uninstallSubagentInboxInterceptor(sessionCtor?: any): void {
+  const proto = resolveAgentSessionProto(sessionCtor);
   if (!proto || !proto[PASSIVE_INBOX_PATCHED]) return;
 
   if (proto[ORIGINAL_SEND_CUSTOM_MESSAGE]) {

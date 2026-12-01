@@ -143,6 +143,10 @@ export class DcTaxisPanel implements Component {
     this.stopLoadingAnim();
   }
 
+  public dispose(): void {
+    this.destroy();
+  }
+
   public reloadData(): void {
     const summary = getFleetStatusSummary();
     this.fleetUnits = summary.units;

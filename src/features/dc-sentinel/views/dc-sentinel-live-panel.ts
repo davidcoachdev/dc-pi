@@ -15,8 +15,8 @@ import {
 import {
   computeSlidingTabs,
   type TabHitbox,
-} from "../core/dc-sentinel-sliding-tabs.ts";
-import { renderDcCodeBox } from "../../dc-git-graph/core/dc-git-diff-formatter.ts";
+} from "./dc-sentinel-sliding-tabs.ts";
+import { renderDcCodeBox } from "../../dc-git-graph/renderers/dc-git-diff-formatter.ts";
 import { listGitWorktrees, getGitChanges, getFileDiff } from "../../../integrations/dc-git/dc-git.ts";
 
 export interface DcSentinelLivePanelOptions {

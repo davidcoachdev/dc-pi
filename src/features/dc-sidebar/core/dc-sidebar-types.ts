@@ -1,4 +1,9 @@
-import type { Component } from "@earendil-works/pi-tui";
+export interface SidebarComponent {
+  render(width: number): string[];
+  handleEvent?(event: any): any;
+  dispose?(): void;
+  [key: string]: any;
+}
 
 export const LAYOUT_NODE = Symbol.for("@earendil-works/pi-tui/layout-node");
 
@@ -20,6 +25,6 @@ export type LayoutNodeFn = () => any;
 
 export interface SidebarState {
   active: boolean;
-  parts: Map<string, Component>;
+  parts: Map<string, SidebarComponent>;
   ownsHost?: (() => boolean) & Record<symbol, boolean>;
 }

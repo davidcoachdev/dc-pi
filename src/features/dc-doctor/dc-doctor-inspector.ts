@@ -7,7 +7,7 @@ import { resolveDcConfigPath } from "../../core/dc-paths.ts";
 export const LAYOUT_NODE_SYMBOL = Symbol.for("@earendil-works/pi-tui/layout-node");
 export const SIDEBAR_STATE_SYMBOL = Symbol.for("gentle-pi.experimental-sidebar.state");
 export const DEFAULT_DOCTOR_REPORT_FILE = resolveDcConfigPath("doctor");
-export const DEFAULT_DOCTOR_SUMMARY_FILE = "/tmp/dc-doctor.txt";
+export const DEFAULT_DOCTOR_SUMMARY_FILE = path.join(path.dirname(DEFAULT_DOCTOR_REPORT_FILE), "doctor", "summary.txt");
 
 export type AnyComp = Record<string, unknown> & { render?: unknown };
 
@@ -182,6 +182,7 @@ export function runDoctorDiagnostic(
   const summary = summarizeProbe(now);
   if (shouldWrite) {
     try {
+      fs.mkdirSync(path.dirname(summaryFile), { recursive: true });
       fs.writeFileSync(summaryFile, summary, "utf8");
     } catch {
       /* noop */

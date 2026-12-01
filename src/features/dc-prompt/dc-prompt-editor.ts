@@ -73,6 +73,10 @@ export class DcPromptEditor extends CustomEditor {
     this.stopPulse();
   }
 
+  destroy(): void {
+    this.dispose();
+  }
+
   private stopPulse(): void {
     if (this.pulse) clearInterval(this.pulse);
     this.pulse = undefined;

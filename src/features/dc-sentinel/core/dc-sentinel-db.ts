@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getDcStudioDir } from "../../../core/dc-paths.ts";
+import { getDcStudioDir, getDcSentinelPaths } from "../../../core/dc-paths.ts";
 import type {
   MemoryChipItem,
   SentinelActor,
@@ -58,8 +58,20 @@ export function resolveSentinelDbPath(project?: string, projectRoot?: string): s
     }
   }
 
-  const dcStudioDir = getDcStudioDir();
-  return path.join(dcStudioDir, filename);
+  const sentinelPaths = getDcSentinelPaths();
+  const targetDir = sentinelPaths.dir;
+  const legacyPath = path.join(getDcStudioDir(), filename);
+  const targetPath = path.join(targetDir, filename);
+
+  try {
+    if (!fs.existsSync(targetPath) && fs.existsSync(legacyPath)) {
+      fs.copyFileSync(legacyPath, targetPath);
+    }
+  } catch {
+    /* best-effort */
+  }
+
+  return targetPath;
 }
 
 /**
