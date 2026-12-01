@@ -360,17 +360,29 @@ export function loadFleetState(
     // Solo sincronizar cuentas automáticas si no se pasaron cuentas explícitas
     if (!defaultAccounts || defaultAccounts.length === 0) {
       const discovered = discoverCpamAccounts();
+      const discoveredSet = new Set(discovered);
       for (const ac of discovered) {
         if (!fleet[ac]) {
           fleet[ac] = { account: ac, status: "libre", passenger: null, tier: "standard" };
         }
       }
       const vips = discoverVipAccounts();
+      const vipSet = new Set(vips);
       for (const vip of vips) {
         if (!fleet[vip]) {
           fleet[vip] = { account: vip, status: "libre", passenger: null, tier: "vip" };
         } else if (!fleet[vip].tier || fleet[vip].tier !== "vip") {
           fleet[vip].tier = "vip";
+        }
+      }
+
+      // Purgar unidades obsoletas (ej: asiento) que ya no son cuentas CPAM ni VIPs y no están ocupadas
+      for (const unitKey of Object.keys(fleet)) {
+        if (!discoveredSet.has(unitKey) && !vipSet.has(unitKey)) {
+          const unit = fleet[unitKey];
+          if (!unit || unit.status !== "ocupado") {
+            delete fleet[unitKey];
+          }
         }
       }
     }

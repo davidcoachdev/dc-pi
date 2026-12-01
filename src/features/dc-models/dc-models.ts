@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { openDcModal } from "../../ui/dc-modal.ts";
 import { cliProxyClient } from "../../integrations/dc-cliproxy/dc-cliproxy-client.ts";
 import { accountCoordinator } from "../../integrations/dc-cliproxy/dc-account-coordinator.ts";
-import { syncLiveCliProxyModels } from "./core/dc-models-sync.ts";
+import { syncLiveCliProxyModels, reloadLiveCliProxyModels } from "./core/dc-models-sync.ts";
 import { dcNotifier } from "../../integrations/dc-notify/dc-notifier.ts";
 import { DcModelsPanel, type ModelAccountTab, type ModelItem, type EffortLevel } from "./dc-models-panel.ts";
 import { resolveRecommendedContextWindow, resolveSafeMaxTokens } from "./core/dc-model-calibration.ts";
@@ -254,8 +254,23 @@ export default function dcModelsExtension(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand("dc-models", {
-    description: "Three-panel models & reasoning selector (CLIProxy accounts, models and reasoning effort)",
-    handler: async (_args, ctx) => {
+    description: "Selector de modelos (cuentas CLIProxy, modelos y esfuerzo de razonamiento). Usa '/dc-models reload' para purgar obsoletos y recargar en vivo desde CPAM.",
+    handler: async (args, ctx) => {
+      const trimmed = (args || "").trim().toLowerCase();
+      if (trimmed === "reload" || trimmed === "refresh") {
+        try {
+          const res = await reloadLiveCliProxyModels({ persistToDisk: true });
+          dcNotifier.notify(
+            ctx,
+            "Modelos CPAM",
+            `Catálogo sincronizado: ${res.count} modelos activos (${res.removedCount} obsoletos eliminados, ${res.addedCount} nuevos).`,
+            "info",
+          );
+        } catch (e: any) {
+          dcNotifier.notify(ctx, "Error", `No se pudieron recargar los modelos: ${e?.message ?? e}`, "error");
+        }
+        return;
+      }
       await showModels(ctx);
     },
   });
