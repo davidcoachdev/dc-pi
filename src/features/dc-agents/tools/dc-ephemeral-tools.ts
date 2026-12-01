@@ -491,7 +491,7 @@ export function registerDcEphemeralTools(pi: ExtensionAPI): void {
         },
         model: {
           type: "string",
-          description: "Override opcional de modelo (ej: 'gemini-3.8-flash-high'). Si se omite, aplica la política de routing o hereda del padre.",
+          description: "Override opcional de modelo (ej: 'gemini-3.8-flash-tiered'). Si se omite, aplica la política de routing o hereda del padre.",
         },
         effort: {
           type: "string",
@@ -790,7 +790,7 @@ export function registerDcEphemeralTools(pi: ExtensionAPI): void {
         },
         model: {
           type: "string",
-          description: "Override opcional de modelo para los becarios (default: gemini-3.8-flash-high).",
+          description: "Override opcional de modelo para los becarios (default: gemini-3.8-flash-tiered).",
         },
         effort: {
           type: "string",
@@ -1157,7 +1157,7 @@ export function registerDcEphemeralTools(pi: ExtensionAPI): void {
           description: "Configuración del primer contendiente.",
           properties: {
             name: { type: "string", description: "Nombre de fantasía (ej: 'Contender-Flash')." },
-            model: { type: "string", description: "Identificador del modelo (ej: 'gemini-3.8-flash-high')." },
+            model: { type: "string", description: "Identificador del modelo (ej: 'gemini-3.8-flash-tiered')." },
             role: { type: "string", description: "Rol asignado." },
             archetype: { type: "string", description: "Arquetipo de subagente opcional." },
             effort: { type: "string", enum: ["low", "medium", "high", "off"] },

@@ -438,7 +438,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Fase 0 del Mini SDD de DC Studio: explora el problema en solo lectura y genera discovery.md.",
     toolBricks: ["fs-read", "code-intel", "docs"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-phase-planning": {
@@ -446,7 +446,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Fase 1 del Mini SDD de DC Studio: diseña solución técnica, superficies y tareas DAG en plan.md.",
     toolBricks: ["fs-read", "code-intel", "docs"],
     behaviorBricks: ["read-only-analyst", "dag-planning", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-phase-apply": {
@@ -454,7 +454,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Fase 2 del Mini SDD de DC Studio: implementa código bajo TDD estricto y registra apply.md.",
     toolBricks: ["fs-read", "fs-write", "terminal", "code-intel"],
     behaviorBricks: ["bounded-worker", "strict-tdd", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-phase-verify": {
@@ -462,7 +462,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Fase 3 del Mini SDD de DC Studio: auditoría independiente de tests y calidad TDD en verify.md.",
     toolBricks: ["fs-read", "terminal", "code-intel"],
     behaviorBricks: ["read-only-analyst", "verify-independent", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
 
@@ -472,7 +472,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Mapeo y exploración de blast radius en solo lectura para ODD.",
     toolBricks: ["fs-read", "code-intel"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-odd-worker": {
@@ -480,7 +480,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Implementación acotada con TDD estricto y verificación en primer plano para ODD.",
     toolBricks: ["fs-read", "fs-write", "terminal"],
     behaviorBricks: ["bounded-worker", "strict-tdd", "exit-code-gate", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-odd-verifier": {
@@ -488,7 +488,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Verificación técnica independiente ejecutando comandos de test/build sin mutar código.",
     toolBricks: ["fs-read", "terminal"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-odd-planner": {
@@ -496,7 +496,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Planificación y descomposición de tareas ODD con superficies acotadas.",
     toolBricks: ["fs-read", "code-intel"],
     behaviorBricks: ["read-only-analyst", "dag-planning", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
 
@@ -506,7 +506,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Investigación técnica profunda en documentación, repositorios y web con contraste de fuentes.",
     toolBricks: ["web-search", "docs", "fs-read"],
     behaviorBricks: ["source-verification", "untrusted-data-boundary", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-news-to-day": {
@@ -514,7 +514,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Investiga noticias tecnológicas, lanzamientos y genera informe narrativo y fuentes.",
     toolBricks: ["web-search", "youtube", "audio", "fs-read"],
     behaviorBricks: ["source-verification", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-course-curator": {
@@ -522,7 +522,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Curaduría técnica de cursos y conferencias: extrae capítulos, segmenta transcripciones, extrae código y genera resúmenes estructurados sin sobrecarga de contexto.",
     toolBricks: ["youtube", "fs-read", "fs-write", "github"],
     behaviorBricks: ["source-verification", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-ui-visual-inspector": {
@@ -530,7 +530,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Auditoría visual de layout, DOM, CSS/Tailwind y breakpoints con Chrome CDP y lectura.",
     toolBricks: ["fs-read", "browser", "terminal"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "medium",
   },
   "dc-browser-inspector": {
@@ -538,7 +538,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Inspección de UI y navegación en vivo con Chrome DevTools Protocol (CDP).",
     toolBricks: ["browser"],
     behaviorBricks: ["artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "medium",
   },
   "dc-pr-comment-analyst": {
@@ -546,7 +546,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Triage y clasificación de comentarios de GitHub Pull Requests en solo lectura.",
     toolBricks: ["fs-read", "terminal"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "medium",
   },
   "dc-sentinel": {
@@ -554,7 +554,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Síntesis arquitectónica, bitácora y consolidación de memoria en Engram/SQLite.",
     toolBricks: ["fs-read"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-media": {
@@ -586,7 +586,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Auditoría de seguridad y análisis estático de vulnerabilidades OWASP sobre diffs y código.",
     toolBricks: ["fs-read", "security"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-api-tester": {
@@ -594,7 +594,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Inspección, prueba de endpoints REST, Swagger y GraphQL de APIs locales o remotas.",
     toolBricks: ["fs-read", "api"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "medium",
   },
   "dc-tech-analyst": {
@@ -602,7 +602,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Análisis técnico y arquitectónico en solo lectura combinando código local, grafo de dependencias, documentación oficial y búsqueda técnica.",
     toolBricks: ["fs-read", "code-intel", "docs", "web-search"],
     behaviorBricks: ["read-only-analyst", "source-verification", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
 
@@ -612,7 +612,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Auditoría de solo lectura para la lente 'risk': inspecciona persistencia de datos, migraciones irreversibles, auth, permisos y secretos.",
     toolBricks: ["fs-read", "code-intel", "security"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-lens-resilience": {
@@ -620,7 +620,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Auditoría de solo lectura para la lente 'resilience': inspecciona timeouts, concurrencia, reintentos, caídas de red y manejo de fallos.",
     toolBricks: ["fs-read", "code-intel"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
   "dc-lens-readability": {
@@ -628,7 +628,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Auditoría de solo lectura para la lente 'readability': inspecciona contratos de APIs públicas, formato de exports, mensajes de error y documentación.",
     toolBricks: ["fs-read", "code-intel", "docs"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "medium",
   },
   "dc-lens-reliability": {
@@ -636,7 +636,7 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
     description: "Auditoría de solo lectura para la lente 'reliability': inspecciona lógica medular que las pruebas deben fijar para prevenir regresiones silenciosas.",
     toolBricks: ["fs-read", "code-intel"],
     behaviorBricks: ["read-only-analyst", "artifact-contract", "non-empty-response"],
-    recommendedModel: "gemini-3.8-flash-high",
+    recommendedModel: "gemini-3.8-flash-tiered",
     defaultEffort: "high",
   },
 };
@@ -716,7 +716,7 @@ export interface DcAgentsConfigFile {
 export const DEFAULT_DC_AGENTS_CONFIG: DcAgentsConfigFile = {
   routing: {
     defaultSubagentProvider: "cpam",
-    defaultSubagentModel: "gemini-3.8-flash-high",
+    defaultSubagentModel: "gemini-3.8-flash-tiered",
     enforceProviderPolicy: "force_gemini",
     fallbackToParent: false,
   },

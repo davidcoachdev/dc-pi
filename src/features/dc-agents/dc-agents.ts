@@ -547,7 +547,7 @@ export async function handleTurnEndFailover(
     resolvedFleetPath,
     process.pid,
     existingAccounts,
-    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-tiered",
     "cpam",
     [failedAccount],
   );
@@ -660,7 +660,7 @@ export async function handleTurnEndFailover(
       || (Array.isArray(available) ? available.find((m: any) => m.id === targetId || m.id === taxiResult.modelId) : undefined);
 
     if (!foundModel) {
-      const fallbackId = `${taxiResult.account}/gemini-3.8-flash-high`;
+      const fallbackId = `${taxiResult.account}/gemini-3.8-flash-tiered`;
       foundModel = ctx.modelRegistry?.find?.(targetProvider, fallbackId)
         || (Array.isArray(available) ? available.find((m: any) => m.id === fallbackId || m.id === `${targetProvider}/${fallbackId}`) : undefined);
     }
@@ -697,7 +697,7 @@ export async function handleTurnEndFailover(
     const switchRes = await (pi as any).setModel(foundModel);
     if (switchRes !== false) {
       switchConfirmed = true;
-      if (foundModel.id?.includes("gemini-3.8-flash-high")) {
+      if (foundModel.id?.includes("gemini-3.8-flash-tiered") || foundModel.id?.includes("gemini-3.8-flash-high")) {
         try {
           (pi as any).setThinkingLevel?.("medium");
         } catch {
@@ -883,7 +883,7 @@ async function doHandleOrchestratorQuotaHandover(
   // 2. Intentar reservar candidato libre excluyendo el actual
   const handoverModelId = currentModelId && currentModelId.includes(previousAccount)
     ? currentModelId
-    : `cpam/${previousAccount}/gemini-3.8-flash-high`;
+    : `cpam/${previousAccount}/gemini-3.8-flash-tiered`;
 
   if (entryGen !== extensionLifecycleGeneration) {
     return { performed: false, previousAccount };
@@ -895,7 +895,7 @@ async function doHandleOrchestratorQuotaHandover(
     resolvedFleetPath,
     process.pid,
     existingAccounts,
-    /claude/i.test(handoverModelId) ? handoverModelId.split("/").pop()! : "gemini-3.8-flash-high",
+    /claude/i.test(handoverModelId) ? handoverModelId.split("/").pop()! : "gemini-3.8-flash-tiered",
     "cpam",
     [previousAccount],
   );
@@ -985,7 +985,7 @@ async function doHandleOrchestratorQuotaHandover(
         || (Array.isArray(available) ? available.find((m: any) => m.id === targetId || m.id === taxiResult.modelId) : undefined);
 
       if (!foundModel) {
-        const fallbackId = `${candidateAccount}/gemini-3.8-flash-high`;
+        const fallbackId = `${candidateAccount}/gemini-3.8-flash-tiered`;
         foundModel = ctx.modelRegistry?.find?.(targetProvider, fallbackId)
           || (Array.isArray(available) ? available.find((m: any) => m.id === fallbackId || m.id === `${targetProvider}/${fallbackId}`) : undefined);
       }
@@ -1017,7 +1017,7 @@ async function doHandleOrchestratorQuotaHandover(
       const switchRes = await (pi as any).setModel(foundModel);
       if (switchRes !== false) {
         switchConfirmed = true;
-        if (foundModel.id?.includes("gemini-3.8-flash-high")) {
+        if (foundModel.id?.includes("gemini-3.8-flash-tiered") || foundModel.id?.includes("gemini-3.8-flash-high")) {
           try {
             (pi as any).setThinkingLevel?.("medium");
           } catch {
@@ -1149,11 +1149,11 @@ async function doHandleOrchestratorQuotaHandover(
     });
   };
 
-  // 4. Si no se pudo cambiar de cuenta (flota saturada): cambiar de modelo a gemini-3.8-flash-high con effort medium
+  // 4. Si no se pudo cambiar de cuenta (flota saturada): cambiar de modelo a gemini-3.8-flash-tiered con effort medium
   if (pi && typeof (pi as any).setModel === "function") {
     try {
       const available = await (ctx as any).modelRegistry?.getAvailable?.();
-      const fallbackId = `${account}/gemini-3.8-flash-high`;
+      const fallbackId = `${account}/gemini-3.8-flash-tiered`;
       const matchesOwnedFallback = (model: any): boolean => model?.provider === "cpam" &&
         (model.id === fallbackId || model.id === `cpam/${fallbackId}`);
       const registeredFallback = ctx.modelRegistry?.find?.("cpam", fallbackId);
@@ -1384,7 +1384,7 @@ export default function dcAgentsExtension(
               || (Array.isArray(available) ? available.find((m: any) => m.id === targetId || m.id === taxiResult.modelId) : undefined);
 
             if (!foundModel) {
-              const fallbackId = `${taxiResult.account}/gemini-3.8-flash-high`;
+              const fallbackId = `${taxiResult.account}/gemini-3.8-flash-tiered`;
               foundModel = ctx.modelRegistry?.find?.(targetProvider, fallbackId)
                 || (Array.isArray(available) ? available.find((m: any) => m.id === fallbackId || m.id === `${targetProvider}/${fallbackId}`) : undefined);
             }
@@ -1397,7 +1397,7 @@ export default function dcAgentsExtension(
                 isInternalModelSwitch = false;
               }
               if (entryGen !== extensionLifecycleGeneration) return;
-              if (foundModel.id?.includes("gemini-3.8-flash-high")) {
+              if (foundModel.id?.includes("gemini-3.8-flash-tiered") || foundModel.id?.includes("gemini-3.8-flash-high")) {
                 try {
                   (pi as any).setThinkingLevel?.("medium");
                 } catch {
@@ -1595,7 +1595,7 @@ export default function dcAgentsExtension(
           undefined,
           process.pid,
           undefined,
-          "gemini-3.8-flash-high",
+          "gemini-3.8-flash-tiered",
           "cpam",
           undefined,
           { isExplicitSelection: true },
