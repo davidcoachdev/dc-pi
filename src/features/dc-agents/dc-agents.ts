@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { AgentSession, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import fs from "node:fs";
 import { getDcTaxisPaths } from "../../core/dc-paths.ts";
 import { openDcModal } from "../../ui/dc-modal.ts";
@@ -32,7 +32,9 @@ import { TaxiWorkshopCoordinator } from "./core/dc-taxi-workshop.ts";
 import { installSubagentInboxInterceptor, uninstallSubagentInboxInterceptor } from "./core/dc-subagent-inbox.ts";
 import { registerSubagentInboxTools } from "./tools/dc-subagent-inbox-tools.ts";
 import { isVipAccount } from "./core/dc-taxi-accounts.ts";
-import { getTaxiLedgerDb } from "./core/dc-taxi-ledger-db.ts";
+import { getTaxiLedgerDb, closeTaxiLedgerDb } from "./core/dc-taxi-ledger-db.ts";
+import { closeCollaboratorsDatabase } from "./daemon/dc-collaborators-db.ts";
+import { closeChatDatabase } from "./daemon/dc-chat-sqlite-db.ts";
 import { DcAgentsPanel } from "./views/dc-agents-panel.ts";
 import { registerControlDaemonCommands } from "./daemon/dc-control-commands.ts";
 import { DcTaxisPanel } from "./views/dc-taxis-panel.ts";
@@ -1316,7 +1318,7 @@ export default function dcAgentsExtension(
   });
 
   // Instalar el interceptor de buzón pasivo para subagentes en background (evita secuestro por triggerTurn)
-  installSubagentInboxInterceptor();
+  installSubagentInboxInterceptor(AgentSession);
 
   // Registrar herramientas de agentes efímeros y buzón para el orquestador
   registerDcEphemeralTools(pi);
@@ -1449,7 +1451,10 @@ export default function dcAgentsExtension(
       activeHandoverSessions.clear();
       stopBackgroundSweeper();
       activeWorkshopCoordinator?.dispose();
-      uninstallSubagentInboxInterceptor();
+      uninstallSubagentInboxInterceptor(AgentSession);
+      closeCollaboratorsDatabase();
+      closeTaxiLedgerDb();
+      closeChatDatabase();
       if (exitHandlerRegistered) {
         process.off("exit", handleProcessExit);
         exitHandlerRegistered = false;

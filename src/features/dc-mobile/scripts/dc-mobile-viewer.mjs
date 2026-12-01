@@ -384,6 +384,7 @@ function captureTick() {
 function startCapture() {
   captureTick();
   captureTimer = setInterval(captureTick, cadence);
+  captureTimer?.unref?.();
 }
 
 pruneOwnArtifacts();

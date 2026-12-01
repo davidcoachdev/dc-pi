@@ -163,6 +163,10 @@ export class DcMobileConnectWizard implements Component {
     this.stopSpinner();
   }
 
+  public dispose(): void {
+    this.destroy();
+  }
+
   private requestRender(): void {
     this.options.requestRender();
   }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computeSlidingTabs } from "../src/features/dc-sentinel/core/dc-sentinel-sliding-tabs.ts";
+import { computeSlidingTabs } from "../src/features/dc-sentinel/views/dc-sentinel-sliding-tabs.ts";
 import {
   SentinelLiveRegistry,
   type SentinelWorktreeTask,

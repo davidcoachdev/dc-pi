@@ -1,4 +1,8 @@
-import type { Theme } from "@earendil-works/pi-coding-agent";
+export interface GitGraphTheme {
+  fg: (color: any, text: string) => string;
+  bg: (color: any, text: string) => string;
+  bold: (text: string) => string;
+}
 
 export type GitGraphCommitKind = "head" | "merge" | "remote-tip" | "commit";
 
@@ -40,7 +44,7 @@ export interface GitGraphData {
 
 export interface DcGitGraphPanelOptions {
   cwd: string;
-  theme: Pick<Theme, "fg" | "bg" | "bold">;
+  theme: GitGraphTheme;
   getGraphData?: (cwd: string) => GitGraphData;
   getCommitDetail?: (cwd: string, hash: string) => string[];
   maxRows?: number | (() => number);

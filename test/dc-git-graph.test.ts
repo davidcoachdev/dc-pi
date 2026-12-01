@@ -18,7 +18,7 @@ import {
   getCommitTypeInfo,
   formatStyledCommitSubject,
   COMMIT_TYPE_COLORS,
-} from "../src/features/dc-git-graph/core/dc-git-diff-formatter.ts";
+} from "../src/features/dc-git-graph/renderers/dc-git-diff-formatter.ts";
 import {
   getGitCommitDetail,
   getGitCommitGraph,

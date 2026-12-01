@@ -340,3 +340,10 @@ export function getTaxiLedgerDb(customPath?: string): DcTaxiLedgerDb {
   }
   return defaultLedgerInstance;
 }
+
+export function closeTaxiLedgerDb(): void {
+  if (defaultLedgerInstance) {
+    defaultLedgerInstance.close();
+    defaultLedgerInstance = null;
+  }
+}

@@ -98,7 +98,7 @@ test("dc-subagent-inbox: intercepta gentle-agents.wake suprimiendo triggerTurn: 
   let receivedMessage: any = undefined;
 
   // Asegurar desinstalación previa para estado limpio
-  uninstallSubagentInboxInterceptor();
+  uninstallSubagentInboxInterceptor(agentSessionModule.AgentSession);
 
   // Asignar implementación base
   proto.sendCustomMessage = async function (msg: any, opts: any): Promise<void> {
@@ -108,7 +108,7 @@ test("dc-subagent-inbox: intercepta gentle-agents.wake suprimiendo triggerTurn: 
   };
 
   // Instalar el interceptor sobre esta base
-  installSubagentInboxInterceptor();
+  installSubagentInboxInterceptor(agentSessionModule.AgentSession);
 
   // 1. Probar que gentle-agents.wake con triggerTurn: true no llega a la base
   underlyingExecuted = false;
@@ -151,5 +151,5 @@ test("dc-subagent-inbox: intercepta gentle-agents.wake suprimiendo triggerTurn: 
   assert.equal(deposited?.agent, "dc-odd-worker");
   assert.equal(deposited?.status, "completed");
 
-  uninstallSubagentInboxInterceptor();
+  uninstallSubagentInboxInterceptor(agentSessionModule.AgentSession);
 });

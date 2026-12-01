@@ -213,6 +213,17 @@ export class DcChatDatabase {
       this.db.close();
     } catch {}
   }
+
+  public static resetInstance(): void {
+    if (DcChatDatabase.instance) {
+      DcChatDatabase.instance.close();
+      DcChatDatabase.instance = undefined;
+    }
+  }
 }
 
 export const dcChatDatabase = DcChatDatabase.getInstance();
+
+export function closeChatDatabase(): void {
+  DcChatDatabase.resetInstance();
+}

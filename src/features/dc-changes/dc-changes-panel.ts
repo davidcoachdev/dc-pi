@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type { GitFileChange, GitWorktreeItem } from "../../integrations/dc-git/dc-git.ts";
 import { listGitWorktrees } from "../../integrations/dc-git/dc-git.ts";
-import { renderDcCodeBox } from "../dc-git-graph/core/dc-git-diff-formatter.ts";
+import { renderDcCodeBox } from "../dc-git-graph/renderers/dc-git-diff-formatter.ts";
 
 export interface DcChangesPanelOptions {
   cwd: string;

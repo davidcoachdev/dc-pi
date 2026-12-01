@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getDcStudioDir } from "../../../core/dc-paths.ts";
+import { getDcStudioDir, getDcSentinelPaths } from "../../../core/dc-paths.ts";
 import { SentinelDatabase, sentinelNoteFingerprint } from "./dc-sentinel-db.ts";
 import type { SentinelVerification } from "./dc-sentinel-types.ts";
 import { sanitizeMemoryDefense } from "./dc-sentinel-defense.ts";
@@ -38,7 +38,7 @@ function safeText(text: string): string {
 /** Explicit snapshots only. No project scans, local scope mutations or cross-DB transaction claim. */
 export class SentinelSharedCatalogue {
   private db: DatabaseSync;
-  constructor(cataloguePath = path.join(getDcStudioDir(), "sentinel-shared.db")) {
+  constructor(cataloguePath = getDcSentinelPaths().catalogueDb) {
     if (cataloguePath !== ":memory:") fs.mkdirSync(path.dirname(cataloguePath), { recursive: true });
     this.db = new DatabaseSync(cataloguePath);
     try {

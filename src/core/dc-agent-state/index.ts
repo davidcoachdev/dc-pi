@@ -1,6 +1,11 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { dcNotifier } from "../../integrations/dc-notify/dc-notifier.ts";
-import { agentVisualStateStore, type AgentState } from "./dc-agent-state.ts";
+import { agentVisualStateStore, type AgentState, type ExtensionAPILike } from "./dc-agent-state.ts";
+
+export type ExtensionContextLike = {
+  hasUI?: boolean;
+  ui?: any;
+  [key: string]: any;
+};
 
 const STATE_BADGES: Record<AgentState, { icon: string; label: string; face: string }> = {
   idle: { icon: "⛩ ", label: "listo", face: "≧( ❂‿❂ )≦" },
@@ -23,10 +28,10 @@ export {
   type StateStoreOptions,
 } from "./dc-agent-state.ts";
 
-export default function dcStateMonitorExtension(pi: ExtensionAPI): void {
+export default function dcStateMonitorExtension(pi: ExtensionAPILike): void {
   agentVisualStateStore.bind(pi);
 
-  let activeCtx: ExtensionContext | undefined;
+  let activeCtx: ExtensionContextLike | undefined;
 
   const updateStatus = (state: AgentState) => {
     if (!activeCtx?.hasUI) return;
@@ -48,7 +53,7 @@ export default function dcStateMonitorExtension(pi: ExtensionAPI): void {
 
   pi.registerCommand("dc-state-test", {
     description: "Inspeccionar o simular estados visuales del agente (ej. /dc-state-test thinking)",
-    handler: async (args, ctx) => {
+    handler: async (args: any, ctx: any) => {
       activeCtx = ctx;
       const target = args.trim() as AgentState;
       if (target && STATE_BADGES[target]) {
