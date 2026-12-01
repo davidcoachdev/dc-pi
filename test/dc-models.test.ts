@@ -487,3 +487,78 @@ test("dc-paths and dc-models honor PI_CODING_AGENT_DIR and perform atomic writes
     fs.rmSync(tmpAgentDir, { recursive: true, force: true });
   }
 });
+
+test("reloadLiveCliProxyModels purges stale models, preserves cost, and keeps other providers", async () => {
+  const { reloadLiveCliProxyModels } = await import("../src/features/dc-models/core/dc-models-sync.ts");
+
+  const tmpDir = path.join(os.tmpdir(), `dc-models-reload-test-${Date.now()}`);
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const modelsJsonPath = path.join(tmpDir, "models.json");
+
+  try {
+    // Configuración previa con modelos viejos y otro proveedor
+    const initialData = {
+      providers: {
+        cpam: {
+          baseUrl: "http://127.0.0.1:8317/v1",
+          api: "openai-completions",
+          models: [
+            {
+              id: "ac01/existing-model",
+              name: "AC01 · Existing Model",
+              cost: { input: 3, output: 15 },
+            },
+            {
+              id: "ac99/obsolete-ghost-model",
+              name: "AC99 · Obsolete Ghost Model",
+            },
+          ],
+        },
+        zerolimit: {
+          baseUrl: "https://zerolimit.example/v1",
+          models: [{ id: "zero-code" }],
+        },
+      },
+    };
+    fs.writeFileSync(modelsJsonPath, JSON.stringify(initialData, null, 2), "utf8");
+
+    const mockClient = {
+      getModels: async () => [
+        { id: "ac01/existing-model", context_window: 128000, max_tokens: 8192 },
+        { id: "ac02/new-live-model", context_window: 200000, max_tokens: 16384 },
+      ],
+    } as any;
+
+    const res = await reloadLiveCliProxyModels({
+      persistToDisk: true,
+      client: mockClient,
+      modelsJsonPath,
+    });
+
+    assert.equal(res.previousCount, 2);
+    assert.equal(res.count, 2);
+    assert.equal(res.removedCount, 1, "Debe remover el modelo obsoleto ac99");
+    assert.equal(res.addedCount, 1, "Debe agregar el nuevo modelo ac02");
+
+    const updated = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
+
+    // 1. Proveedor zerolimit se mantiene intacto
+    assert.ok(updated.providers.zerolimit, "Debe preservar otros proveedores");
+    assert.equal(updated.providers.zerolimit.models[0].id, "zero-code");
+
+    // 2. CPAM contiene únicamente los 2 modelos vivos
+    const cpamModels = updated.providers.cpam.models;
+    assert.equal(cpamModels.length, 2);
+    const ids = cpamModels.map((m: any) => m.id);
+    assert.ok(ids.includes("ac01/existing-model"));
+    assert.ok(ids.includes("ac02/new-live-model"));
+    assert.ok(!ids.includes("ac99/obsolete-ghost-model"), "El modelo fantasma debe haber sido purgado");
+
+    // 3. El costo del modelo existente debe haberse preservado
+    const existingModel = cpamModels.find((m: any) => m.id === "ac01/existing-model");
+    assert.deepEqual(existingModel.cost, { input: 3, output: 15 });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

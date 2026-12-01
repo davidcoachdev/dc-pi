@@ -90,8 +90,18 @@ export function convertCliProxyToModelItem(raw: CliProxyModelItem, provider = "c
  */
 export async function syncLiveCliProxyModels(
   existingModels: ModelItem[],
-  options: { persistToDisk?: boolean; apiKey?: string; client?: typeof cliProxyClient } = {},
+  options: {
+    persistToDisk?: boolean;
+    apiKey?: string;
+    client?: typeof cliProxyClient;
+    replaceCpamModels?: boolean;
+    modelsJsonPath?: string;
+  } = {},
 ): Promise<{ merged: ModelItem[]; addedCount: number }> {
+  if (options.replaceCpamModels) {
+    const res = await reloadLiveCliProxyModels(options);
+    return { merged: res.models, addedCount: res.addedCount };
+  }
   try {
     const client = options.client ?? cliProxyClient;
     const rawList = await client.getModels(options.apiKey);
@@ -150,4 +160,88 @@ export async function syncLiveCliProxyModels(
     console.error("[dc-models-sync] Error al sincronizar modelos de CLIProxy:", err);
     return { merged: existingModels, addedCount: 0 };
   }
+}
+
+export interface ReloadLiveCliProxyResult {
+  models: ModelItem[];
+  count: number;
+  previousCount: number;
+  removedCount: number;
+  addedCount: number;
+}
+
+/**
+ * Recarga por completo el catálogo de modelos de CPAM desde CLIProxy (/v1/models).
+ * Elimina modelos obsoletos de cuentas borradas o versiones viejas y preserva
+ * atributos personalizados existentes (como .cost) de los modelos activos.
+ * Si persistToDisk es true, actualiza atómicamente ~/.pi/agent/models.json conservando
+ * otros proveedores (ej. zerolimit) intactos.
+ */
+export async function reloadLiveCliProxyModels(
+  options: {
+    persistToDisk?: boolean;
+    apiKey?: string;
+    client?: typeof cliProxyClient;
+    modelsJsonPath?: string;
+  } = {},
+): Promise<ReloadLiveCliProxyResult> {
+  const client = options.client ?? cliProxyClient;
+  const rawList = await client.getModels(options.apiKey);
+  if (!rawList || rawList.length === 0) {
+    return { models: [], count: 0, previousCount: 0, removedCount: 0, addedCount: 0 };
+  }
+
+  const modelsJsonPath = options.modelsJsonPath ?? resolveModelsJsonPath();
+  let previousCpamModels: ModelItem[] = [];
+  const existingCostMap = new Map<string, unknown>();
+  let parsedJson: any = null;
+
+  if (fs.existsSync(modelsJsonPath)) {
+    try {
+      const content = fs.readFileSync(modelsJsonPath, "utf8");
+      parsedJson = JSON.parse(content);
+      if (Array.isArray(parsedJson?.providers?.cpam?.models)) {
+        previousCpamModels = parsedJson.providers.cpam.models;
+        for (const m of previousCpamModels) {
+          if (m?.id && (m as any).cost) {
+            existingCostMap.set(m.id, (m as any).cost);
+          }
+        }
+      }
+    } catch (err) {
+      console.error(`[dc-models-sync] Error al leer ${modelsJsonPath}:`, err);
+    }
+  }
+
+  const newModels: ModelItem[] = [];
+  const seenIds = new Set<string>();
+
+  for (const raw of rawList) {
+    if (!raw.id || seenIds.has(raw.id)) continue;
+    seenIds.add(raw.id);
+    const converted = convertCliProxyToModelItem(raw, "cpam");
+    if (existingCostMap.has(raw.id)) {
+      (converted as any).cost = existingCostMap.get(raw.id);
+    }
+    newModels.push(converted);
+  }
+
+  const previousCount = previousCpamModels.length;
+  const count = newModels.length;
+  const previousIds = new Set(previousCpamModels.map((m) => m.id));
+  const removedCount = [...previousIds].filter((id) => !seenIds.has(id)).length;
+  const addedCount = [...seenIds].filter((id) => !previousIds.has(id)).length;
+
+  if (options.persistToDisk && parsedJson?.providers?.cpam) {
+    parsedJson.providers.cpam.models = newModels;
+    writeFileAtomicSync(modelsJsonPath, JSON.stringify(parsedJson, null, 2) + "\n");
+  }
+
+  return {
+    models: newModels,
+    count,
+    previousCount,
+    removedCount,
+    addedCount,
+  };
 }

@@ -382,3 +382,31 @@ test("dc-taxi-vip: dc-agents no filtra listeners duplicados en process.on('exit'
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("dc-taxi-vip: loadFleetState purga automáticamente unidades obsoletas (como asiento) que ya no son CPAM ni VIPs", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-purge-stale-fleet-"));
+  const fleetPath = path.join(tmpDir, "fleet.json");
+
+  try {
+    const initialState = {
+      fleet: {
+        ac01: { account: "ac01", status: "libre", passenger: null, tier: "standard" },
+        asiento: { account: "asiento", status: "libre", passenger: null, tier: "vip" },
+        legacy_phantom: { account: "legacy_phantom", status: "libre", passenger: null },
+      },
+      lastUpdated: Date.now(),
+      cycleDispatched: [],
+    };
+    saveFleetState(initialState as any, fleetPath);
+
+    // Cargar estado sin defaultAccounts para que corra el descubrimiento y la reconciliación
+    const loaded = loadFleetState(fleetPath);
+
+    assert.ok(loaded.fleet["ac01"], "Cuenta activa ac01 debe permanecer");
+    assert.equal(loaded.fleet["asiento"], undefined, "Cuenta obsoleta 'asiento' debe ser purgada");
+    assert.equal(loaded.fleet["legacy_phantom"], undefined, "Cuenta fantasma debe ser purgada");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
