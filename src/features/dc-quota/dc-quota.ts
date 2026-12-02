@@ -259,7 +259,9 @@ export async function fetchBridgeQuota(prefix: string): Promise<QuotaRow[] | nul
       timeoutMs: 1500,
     });
     const d = res as {
+      version?: string;
       entries?: Array<{
+        kind?: string;
         label?: string;
         name?: string;
         percentRemaining?: number;
@@ -267,9 +269,11 @@ export async function fetchBridgeQuota(prefix: string): Promise<QuotaRow[] | nul
       }>;
     };
     if (!Array.isArray(d?.entries) || d.entries.length === 0) return null;
+    const isDirectPercentPayload = d.version === "quota-v1";
     const rows = d.entries.map((e) => {
       const rawPct = e.percentRemaining ?? 0;
-      const pct = rawPct > 0 && rawPct <= 1 ? rawPct * 100 : rawPct;
+      const isDirectPercent = isDirectPercentPayload || e.kind === "percent";
+      const pct = !isDirectPercent && rawPct > 0 && rawPct <= 1 ? rawPct * 100 : rawPct;
       const pctLeft = Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
       return {
         label: normalizeCliProxyName(e.label || e.name || "Quota", prefix),
