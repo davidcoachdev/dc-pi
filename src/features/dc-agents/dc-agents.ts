@@ -11,6 +11,8 @@ import {
 import {
   acquireOrchestratorTaxi,
   releaseOrchestratorTaxi,
+  leaseTaxi,
+  releaseTaxi,
   syncOrchestratorTaxi,
   sendTaxiToWorkshop as dispatcherSendTaxiToWorkshop,
   repairTaxiFromWorkshop,
@@ -48,6 +50,80 @@ const activeHandoverSessions = new Set<string>();
 let isInternalModelSwitch = false;
 let exitHandlerRegistered = false;
 let latestFleetPathForExit: string | undefined;
+let activeHeadlessTaxiLease: {
+  account: string;
+  sessionId: string;
+  plate: string;
+  fleetPath?: string;
+} | null = null;
+
+function releaseActiveHeadlessTaxiLease(): void {
+  const lease = activeHeadlessTaxiLease;
+  if (!lease) return;
+  activeHeadlessTaxiLease = null;
+  try {
+    releaseTaxi(
+      lease.account,
+      lease.sessionId,
+      lease.fleetPath,
+      undefined,
+      undefined,
+      { pid: process.pid, plate: lease.plate },
+    );
+  } catch {
+    /* noop */
+  }
+}
+
+export async function resolveModelForTaxiAccount(
+  account: string,
+  ctxModel: { provider?: string; id?: string } | undefined,
+  modelRegistry:
+    | {
+        getAvailable?: () => Promise<any[]> | any[];
+        find?: (provider: string, id: string) => any;
+      }
+    | undefined,
+): Promise<any | undefined> {
+  if (!modelRegistry) return undefined;
+  const targetProvider = ctxModel?.provider || "cpam";
+  const rawCtxId = ctxModel?.id?.trim();
+  const slashIdx = rawCtxId ? rawCtxId.indexOf("/") : -1;
+  const baseSuffix = slashIdx >= 0 ? rawCtxId!.slice(slashIdx + 1) : rawCtxId;
+
+  const availableRaw = await modelRegistry.getAvailable?.();
+  const available = Array.isArray(availableRaw) ? availableRaw : [];
+
+  const findCandidate = (candidateId: string) => {
+    const byFind = modelRegistry.find?.(targetProvider, candidateId);
+    if (byFind) return byFind;
+    return available.find(
+      (m: any) => m?.id === candidateId || m?.id === `${targetProvider}/${candidateId}`,
+    );
+  };
+
+  const candidates: string[] = [];
+  if (baseSuffix) {
+    candidates.push(`${account}/${baseSuffix}`);
+  }
+  for (const fallbackBase of ["gemini-3.8-flash-tiered", "gemini-3.8-flash-high"]) {
+    const id = `${account}/${fallbackBase}`;
+    if (!candidates.includes(id)) {
+      candidates.push(id);
+    }
+  }
+
+  for (const candidateId of candidates) {
+    const found = findCandidate(candidateId);
+    if (found) return found;
+  }
+
+  return available.find(
+    (m: any) =>
+      typeof m?.id === "string" &&
+      (m.id.startsWith(`${account}/`) || m.id.startsWith(`${targetProvider}/${account}/`)),
+  );
+}
 
 function handleProcessExit(): void {
   try {
@@ -56,6 +132,7 @@ function handleProcessExit(): void {
     activeWorkshopCoordinator?.dispose();
     if (!process.argv.includes("rpc")) {
       releaseOrchestratorTaxi(undefined, process.pid, latestFleetPathForExit);
+      releaseActiveHeadlessTaxiLease();
     }
   } catch {
     /* noop */
@@ -1329,6 +1406,51 @@ export default function dcAgentsExtension(
     const entryGen = extensionLifecycleGeneration;
     try {
       const resolvedFleetPath = (ctx as any)?.fleetPath || options?.fleetPath;
+      const isInteractiveTerminal = ctx.hasUI && ctx.mode === "tui" && !process.argv.includes("rpc");
+      const isHeadlessTaxi =
+        !isInteractiveTerminal &&
+        (process.env.DC_TAXI_HEADLESS === "1" || process.env.DC_TAXI_HEADLESS === "true") &&
+        !process.argv.includes("rpc");
+
+      if (isHeadlessTaxi) {
+        const sessionId = ctx.sessionManager?.getSessionId?.() || `headless-${Date.now()}`;
+        const agentName = process.env.DC_TAXI_AGENT_NAME?.trim() || "headless";
+        const taskLabel = process.env.DC_TAXI_TASK_LABEL?.trim() || "headless";
+        const leased = leaseTaxi(
+          {
+            type: "subagent",
+            sessionId,
+            pid: process.pid,
+            agentName,
+            taskLabel,
+          },
+          undefined,
+          resolvedFleetPath,
+        );
+
+        if (leased && entryGen === extensionLifecycleGeneration) {
+          activeHeadlessTaxiLease = {
+            account: leased.account,
+            sessionId,
+            plate: leased.unit.passenger?.plate || "",
+            fleetPath: resolvedFleetPath,
+          };
+          const foundModel = await resolveModelForTaxiAccount(
+            leased.account,
+            ctx.model as any,
+            (ctx as any).modelRegistry,
+          );
+          if (foundModel && entryGen === extensionLifecycleGeneration) {
+            try {
+              isInternalModelSwitch = true;
+              await (pi as any).setModel(foundModel);
+            } finally {
+              isInternalModelSwitch = false;
+            }
+          }
+        }
+        return;
+      }
 
       // Reconciliación continua de unidades en taller
       activeWorkshopCoordinator?.reconcileWorkshopUnits(resolvedFleetPath).catch(() => {});
@@ -1359,7 +1481,6 @@ export default function dcAgentsExtension(
       // (ctx.mode === 'tui' con ctx.hasUI === true) puede adquirir un taxi de orquestador.
       // Los subagentes corren en modo 'rpc' (donde ctx.hasUI es true pero ctx.mode es 'rpc'),
       // print mode, o procesos spawned con flags de subagente.
-      const isInteractiveTerminal = ctx.hasUI && ctx.mode === "tui" && !process.argv.includes("rpc");
       if (!isInteractiveTerminal) {
         return;
       }
@@ -1465,6 +1586,7 @@ export default function dcAgentsExtension(
         const sessionId = ctx.sessionManager?.getSessionId?.() || `ambient-${Date.now()}`;
         releaseOrchestratorTaxi(sessionId, process.pid, resolvedFleetPath);
       }
+      releaseActiveHeadlessTaxiLease();
       return disposeWorktreesPromise;
     } catch {
       /* noop */
