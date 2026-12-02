@@ -20,33 +20,55 @@ function createMockModelRegistry(models: Array<{ provider: string; id: string }>
 test("dc-taxi-headless: resolveModelForTaxiAccount evita modelos inexistentes y elige uno valido de la cuenta", async () => {
   const registry = createMockModelRegistry([
     { provider: "cpam", id: "ac-02/gemini-4-hydrogen-low" },
-    { provider: "cpam", id: "ac01/gemini-3.8-flash-tiered" },
-    { provider: "cpam", id: "ac03/gemini-2.5-flash" },
+    { provider: "cpam", id: "ac-01/gemini-3.8-flash-tiered" },
+    { provider: "cpam", id: "ac-03/gemini-2.5-flash" },
   ]);
 
-  // ac01 no tiene gemini-4-hydrogen-low -> debe resolver a ac01/gemini-3.8-flash-tiered
+  // ac-01 no tiene gemini-4-hydrogen-low -> debe resolver a ac-01/gemini-3.8-flash-tiered
   const m1 = await resolveModelForTaxiAccount(
-    "ac01",
+    "ac-01",
     { provider: "cpam", id: "ac-02/gemini-4-hydrogen-low" },
     registry,
   );
-  assert.equal(m1?.id, "ac01/gemini-3.8-flash-tiered");
+  assert.equal(m1?.id, "ac-01/gemini-3.8-flash-tiered");
 
-  // ac03 solo tiene gemini-2.5-flash -> debe resolver al modelo disponible de ac03
+  // ac-03 solo tiene gemini-2.5-flash -> debe resolver al modelo disponible de ac-03
   const m3 = await resolveModelForTaxiAccount(
-    "ac03",
+    "ac-03",
     { provider: "cpam", id: "ac-02/gemini-4-hydrogen-low" },
     registry,
   );
-  assert.equal(m3?.id, "ac03/gemini-2.5-flash");
+  assert.equal(m3?.id, "ac-03/gemini-2.5-flash");
 
-  // ac01 si tiene gemini-3.8-flash-tiered y ctxModel pide ese sufijo -> lo conserva
+  // ac-01 si tiene gemini-3.8-flash-tiered y ctxModel pide ese sufijo -> lo conserva
   const mSame = await resolveModelForTaxiAccount(
-    "ac01",
-    { provider: "cpam", id: "ac05/gemini-3.8-flash-tiered" },
+    "ac-01",
+    { provider: "cpam", id: "ac-05/gemini-3.8-flash-tiered" },
     registry,
   );
-  assert.equal(mSame?.id, "ac01/gemini-3.8-flash-tiered");
+  assert.equal(mSame?.id, "ac-01/gemini-3.8-flash-tiered");
+
+  // Con preferredBaseModel (modo headless): prioriza gemini-3.8-flash-tiered sobre ctxModel pesado o VIP (zerolimit)
+  const registryWithHeavy = createMockModelRegistry([
+    { provider: "cpam", id: "ac-17/gemini-4-hydrogen-tiered-xhigh" },
+    { provider: "cpam", id: "ac-17/gemini-3.8-flash-tiered" },
+    { provider: "zerolimit", id: "zerolimit/zero-fast" },
+  ]);
+  const mHeadlessFromHeavy = await resolveModelForTaxiAccount(
+    "ac-17",
+    { provider: "cpam", id: "ac-17/gemini-4-hydrogen-tiered-xhigh" },
+    registryWithHeavy,
+    "gemini-3.8-flash-tiered",
+  );
+  assert.equal(mHeadlessFromHeavy?.id, "ac-17/gemini-3.8-flash-tiered");
+
+  const mHeadlessFromVip = await resolveModelForTaxiAccount(
+    "ac-17",
+    { provider: "zerolimit", id: "zero-fast" },
+    registryWithHeavy,
+    "gemini-3.8-flash-tiered",
+  );
+  assert.equal(mHeadlessFromVip?.id, "ac-17/gemini-3.8-flash-tiered");
 });
 
 test("dc-taxi-headless: dcAgentsExtension asigna taxi + modelo en session_start cuando DC_TAXI_HEADLESS=1 y lo libera en session_shutdown", async () => {
@@ -59,9 +81,25 @@ test("dc-taxi-headless: dcAgentsExtension asigna taxi + modelo en session_start 
 
   try {
     process.env.PI_CODING_AGENT_DIR = tmpDir;
+    fs.writeFileSync(
+      path.join(tmpDir, "models.json"),
+      JSON.stringify({
+        providers: {
+          cpam: {
+            models: [
+              { id: "ac01/gemini-3.8-flash-tiered" },
+              { id: "ac-17/gemini-3.8-flash-tiered" },
+              { id: "ac-17/gemini-4-hydrogen-tiered-xhigh" },
+            ],
+          },
+        },
+      }),
+      "utf8",
+    );
     const state: DcTaxiFleetState = {
       fleet: {
         ac01: { account: "ac01", status: "libre", tier: "standard", passenger: null },
+        "ac-17": { account: "ac-17", status: "libre", tier: "standard", passenger: null },
       },
       lastUpdated: Date.now(),
       cycleDispatched: [],
@@ -109,9 +147,10 @@ test("dc-taxi-headless: dcAgentsExtension asigna taxi + modelo en session_start 
       model: { provider: "cpam", id: "ac-02/gemini-4-hydrogen-low" },
       modelRegistry: createMockModelRegistry([
         { provider: "cpam", id: "ac-02/gemini-4-hydrogen-low" },
+        { provider: "cpam", id: "ac-17/gemini-4-hydrogen-tiered-xhigh" },
         ...Array.from({ length: 50 }, (_, i) => ({
           provider: "cpam",
-          id: `ac${String(i + 1).padStart(2, "0")}/gemini-3.8-flash-tiered`,
+          id: `ac-${String(i + 1).padStart(2, "0")}/gemini-3.8-flash-tiered`,
         })),
       ]),
       sessionManager: {
@@ -131,8 +170,9 @@ test("dc-taxi-headless: dcAgentsExtension asigna taxi + modelo en session_start 
     );
     assert.equal(occupiedEntries.length, 1);
     const [leasedAccount, leasedUnit] = occupiedEntries[0];
+    assert.ok(/^ac-\d+$/.test(leasedAccount), `Debe arrendar formato ac-XX, no ${leasedAccount}`);
     assert.equal(leasedUnit.passenger?.type, "subagent");
-    assert.ok(setModelCalls[0]?.id.startsWith(`${leasedAccount}/`));
+    assert.equal(setModelCalls[0]?.id, `${leasedAccount}/gemini-3.8-flash-tiered`);
 
     for (const fn of handlers.get("session_shutdown") ?? []) {
       await fn({}, ctx);

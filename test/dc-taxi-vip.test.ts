@@ -364,6 +364,7 @@ test("dc-taxi-vip: dc-agents no filtra listeners duplicados en process.on('exit'
     assert.ok(listenersAfterFirst <= listenersBefore + 1);
 
     assert.equal(extractAccountFromModelId("cpam/ac01/gemini-3.8-flash-high"), "ac01");
+    assert.equal(extractAccountFromModelId("cpam/ac-17/gemini-3.8-flash-tiered"), "ac-17");
     assert.equal(extractAccountFromModelId("cpam/CC5/gpt-6.1-sol"), "cc5");
     assert.equal(extractAccountFromModelId("cpam/UC-01/claude-opus-4-6-thinking"), "uc-01");
     assert.equal(extractAccountFromModelId("cpam/uc_02/claude-opus-4-6-thinking"), "uc_02");

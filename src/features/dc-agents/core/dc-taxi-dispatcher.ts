@@ -552,9 +552,15 @@ export function selectNextCycleTaxi(
 ): DcTaxiUnit | null {
   const isExcluded = (ac: string) => Array.isArray(excludedAccounts) && excludedAccounts.includes(ac);
 
+  const hasHyphenatedAccounts = Object.values(state.fleet).some((u) =>
+    /^ac-\d+$/i.test(u.account)
+  );
+
   // 1. Filtrar estrictamente unidades estándar con status "libre"
+  // Si existen cuentas con guion (ac-17), excluir el formato legado sin guion (ac01)
   const freeStandardUnits = Object.values(state.fleet).filter((u) => {
     if (u.status !== "libre" || isExcluded(u.account)) return false;
+    if (hasHyphenatedAccounts && /^ac\d+$/i.test(u.account)) return false;
     const isVip = u.tier === "vip" || isVipAccount(u.account);
     return !isVip;
   });

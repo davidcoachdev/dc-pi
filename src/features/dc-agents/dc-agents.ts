@@ -84,9 +84,11 @@ export async function resolveModelForTaxiAccount(
         find?: (provider: string, id: string) => any;
       }
     | undefined,
+  preferredBaseModel?: string,
 ): Promise<any | undefined> {
   if (!modelRegistry) return undefined;
-  const targetProvider = ctxModel?.provider || "cpam";
+  const targetProvider = "cpam";
+  const rawCtxProvider = ctxModel?.provider?.trim().toLowerCase();
   const rawCtxId = ctxModel?.id?.trim();
   const slashIdx = rawCtxId ? rawCtxId.indexOf("/") : -1;
   const baseSuffix = slashIdx >= 0 ? rawCtxId!.slice(slashIdx + 1) : rawCtxId;
@@ -98,13 +100,21 @@ export async function resolveModelForTaxiAccount(
     const byFind = modelRegistry.find?.(targetProvider, candidateId);
     if (byFind) return byFind;
     return available.find(
-      (m: any) => m?.id === candidateId || m?.id === `${targetProvider}/${candidateId}`,
+      (m: any) =>
+        (m?.provider === targetProvider || !m?.provider) &&
+        (m?.id === candidateId || m?.id === `${targetProvider}/${candidateId}`),
     );
   };
 
   const candidates: string[] = [];
-  if (baseSuffix) {
-    candidates.push(`${account}/${baseSuffix}`);
+  if (preferredBaseModel?.trim()) {
+    candidates.push(`${account}/${preferredBaseModel.trim()}`);
+  }
+  if (baseSuffix && (!rawCtxProvider || rawCtxProvider === "cpam")) {
+    const ctxCandidate = `${account}/${baseSuffix}`;
+    if (!candidates.includes(ctxCandidate)) {
+      candidates.push(ctxCandidate);
+    }
   }
   for (const fallbackBase of ["gemini-3.8-flash-tiered", "gemini-3.8-flash-high"]) {
     const id = `${account}/${fallbackBase}`;
@@ -141,11 +151,11 @@ function handleProcessExit(): void {
 
 export function extractAccountFromModelId(modelId?: string): string | undefined {
   if (!modelId) return undefined;
-  const match = modelId.match(/(?:^|\/|\b)(ac\d+|cc\d+|uc[-_]?\d+)(?:\/|\b|$)/i);
+  const match = modelId.match(/(?:^|\/|\b)(ac-?\d+|cc\d+|uc[-_]?\d+)(?:\/|\b|$)/i);
   if (match) return match[1].toLowerCase();
   for (const part of modelId.split("/")) {
     const lower = part.trim().toLowerCase();
-    if (/^ac\d+$/.test(lower) || isVipAccount(lower)) {
+    if (/^ac-?\d+$/.test(lower) || isVipAccount(lower)) {
       return lower;
     }
   }
@@ -167,9 +177,9 @@ export function sanitizeWorkshopReason(reason?: string): string {
     return "Google Auth Error";
   }
 
-  // Si ya tiene <= 3 palabras y contiene un identificador de cuenta (ej: "Auth Error ac40"), respetarlo
+  // Si ya tiene <= 3 palabras y contiene un identificador de cuenta (ej: "Auth Error ac-17"), respetarlo
   const lower = reason.toLowerCase();
-  const acMatch = lower.match(/\bac\d+\b/);
+  const acMatch = lower.match(/\bac-?\d+\b/);
   if (words.length <= 3 && acMatch) {
     return words.slice(0, 3).join(" ");
   }
@@ -531,7 +541,7 @@ export function handleTurnEndForWorkshop(
   let account: string | undefined;
 
   if (currentModelId) {
-    const match = currentModelId.match(/(ac\d+)/i);
+    const match = currentModelId.match(/(ac-?\d+)/i);
     if (match) {
       account = match[1].toLowerCase();
     }
@@ -876,7 +886,7 @@ async function doHandleOrchestratorQuotaHandover(
   let account: string | undefined;
 
   if (currentModelId) {
-    const match = currentModelId.match(/(ac\d+)/i);
+    const match = currentModelId.match(/(ac-?\d+)/i);
     if (match) {
       account = match[1].toLowerCase();
     }
@@ -1405,7 +1415,11 @@ export default function dcAgentsExtension(
   pi.on("session_start", async (_event, ctx) => {
     const entryGen = extensionLifecycleGeneration;
     try {
-      const resolvedFleetPath = (ctx as any)?.fleetPath || options?.fleetPath;
+      const resolvedFleetPath =
+        (ctx as any)?.fleetPath ||
+        options?.fleetPath ||
+        process.env.PI_TAXI_FLEET_PATH?.trim() ||
+        undefined;
       const isInteractiveTerminal = ctx.hasUI && ctx.mode === "tui" && !process.argv.includes("rpc");
       const isHeadlessTaxi =
         !isInteractiveTerminal &&
@@ -1435,10 +1449,13 @@ export default function dcAgentsExtension(
             plate: leased.unit.passenger?.plate || "",
             fleetPath: resolvedFleetPath,
           };
+          const preferredBaseModel =
+            process.env.DC_TAXI_BASE_MODEL?.trim() || "gemini-3.8-flash-tiered";
           const foundModel = await resolveModelForTaxiAccount(
             leased.account,
             ctx.model as any,
             (ctx as any).modelRegistry,
+            preferredBaseModel,
           );
           if (foundModel && entryGen === extensionLifecycleGeneration) {
             try {
@@ -1582,7 +1599,11 @@ export default function dcAgentsExtension(
       }
       const disposeWorktreesPromise = dcWorktreeManager.disposeAll().catch(() => {});
       if (ctx?.hasUI && ctx.mode === "tui" && !process.argv.includes("rpc")) {
-        const resolvedFleetPath = (ctx as any)?.fleetPath || options?.fleetPath;
+        const resolvedFleetPath =
+          (ctx as any)?.fleetPath ||
+          options?.fleetPath ||
+          process.env.PI_TAXI_FLEET_PATH?.trim() ||
+          undefined;
         const sessionId = ctx.sessionManager?.getSessionId?.() || `ambient-${Date.now()}`;
         releaseOrchestratorTaxi(sessionId, process.pid, resolvedFleetPath);
       }
@@ -1594,7 +1615,7 @@ export default function dcAgentsExtension(
   });
 
   // Salida de proceso limpia (anti-zombi)
-  latestFleetPathForExit = options?.fleetPath;
+  latestFleetPathForExit = options?.fleetPath || process.env.PI_TAXI_FLEET_PATH?.trim() || undefined;
   if (!exitHandlerRegistered) {
     exitHandlerRegistered = true;
     process.on("exit", handleProcessExit);
@@ -1605,7 +1626,11 @@ export default function dcAgentsExtension(
   // a una unidad con mayor cuota ANTES de iniciar el turno para evitar fallos a mitad de llamada.
   pi.on("before_agent_start", async (_event: any, ctx: ExtensionContext) => {
     try {
-      const resolvedFleetPath = (ctx as any)?.fleetPath || options?.fleetPath;
+      const resolvedFleetPath =
+        (ctx as any)?.fleetPath ||
+        options?.fleetPath ||
+        process.env.PI_TAXI_FLEET_PATH?.trim() ||
+        undefined;
       activeWorkshopCoordinator?.reconcileWorkshopUnits(resolvedFleetPath).catch(() => {});
       if (!ctx.hasUI || ctx.mode !== "tui" || process.argv.includes("rpc")) return;
       await handleOrchestratorQuotaHandover(ctx, pi, resolvedFleetPath);
@@ -1618,7 +1643,11 @@ export default function dcAgentsExtension(
   // Reconciliación de taller, relevo transaccional ante avería y sincronización continua.
   pi.on("turn_end", async (event: any, ctx: ExtensionContext) => {
     try {
-      const resolvedFleetPath = (ctx as any)?.fleetPath || options?.fleetPath || getDcTaxisPaths().fleetState;
+      const resolvedFleetPath =
+        (ctx as any)?.fleetPath ||
+        options?.fleetPath ||
+        process.env.PI_TAXI_FLEET_PATH?.trim() ||
+        getDcTaxisPaths().fleetState;
       activeWorkshopCoordinator?.reconcileWorkshopUnits(resolvedFleetPath).catch(() => {});
 
       // 1. Auditoría de taller por fallos fatales de auth
@@ -1648,7 +1677,7 @@ export default function dcAgentsExtension(
         const currentModelId = ctx.model ? `${ctx.model.provider || "cpam"}/${ctx.model.id}` : undefined;
         let activeAccount: string | undefined;
         if (currentModelId) {
-          const match = currentModelId.match(/(ac\d+|cc\d+|uc[-_]?\d+)/i);
+          const match = currentModelId.match(/(ac-?\d+|cc\d+|uc[-_]?\d+)/i);
           activeAccount = match ? match[1].toLowerCase() : extractAccountFromModelId(currentModelId);
         }
         if (!activeAccount) {
