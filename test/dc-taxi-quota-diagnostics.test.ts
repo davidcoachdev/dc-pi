@@ -524,3 +524,31 @@ test("ITEM4 FINAL - ordinary quota fetch blocks late success and fallback cache 
     assert.equal(getCachedTaxiQuota("ac23"), undefined);
   }
 });
+
+test("REGRESSION: quota-v1 / kind=percent treats percentRemaining=1 as 1%, not 100%", async () => {
+  const mockFetcher = async () => ({
+    version: "quota-v1",
+    entries: [
+      { kind: "percent", name: "Gemini (5h)", percentRemaining: 1 },
+      { kind: "percent", name: "Gemini (Weekly)", percentRemaining: 0.5 },
+    ],
+  });
+
+  const result = await probeTaxiQuotaDiagnostic("ac24", { fetcher: mockFetcher });
+  assert.equal(result.gemini5hPct, 1);
+  assert.equal(result.geminiWeeklyPct, 0.5);
+  assert.equal(result.effectivePct, 0.5);
+});
+
+test("REGRESSION: getEffectiveQuotaPct considers geminiWeeklyPct when claudeWeeklyPct is also present", () => {
+  const info: DcTaxiQuotaInfo = {
+    account: "ac25",
+    gemini5hPct: 100,
+    geminiWeeklyPct: 0,
+    claude5hPct: 100,
+    claudeWeeklyPct: 50,
+    lastChecked: Date.now(),
+  };
+
+  assert.equal(getEffectiveQuotaPct(info), 0);
+});

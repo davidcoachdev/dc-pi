@@ -261,3 +261,29 @@ test("readPiAuthKey honors PI_CODING_AGENT_DIR when no explicit authPath is pass
     fs.rmSync(tmpAgentDir, { recursive: true, force: true });
   }
 });
+
+test("fetchBridgeQuota treats percentRemaining=1 as 1% when payload is quota-v1 / kind=percent", async () => {
+  const origFetch = globalThis.fetch;
+  const { fetchBridgeQuota } = await import("../src/features/dc-quota/dc-quota.ts");
+
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        version: "quota-v1",
+        entries: [
+          { kind: "percent", name: "Gemini (5h)", percentRemaining: 1 },
+          { kind: "percent", name: "Gemini (Weekly)", percentRemaining: 97.6 },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+
+  try {
+    const rows = await fetchBridgeQuota("ac-06");
+    assert.ok(rows && rows.length === 2);
+    assert.equal(rows[0]!.pctLeft, 1);
+    assert.equal(rows[1]!.pctLeft, 97.6);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

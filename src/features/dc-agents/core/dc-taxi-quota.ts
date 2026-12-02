@@ -97,8 +97,10 @@ function parseQuotaPayloadCore(
   }
 
   const d = payload as {
+    version?: unknown;
     entries?: unknown[];
   };
+  const isDirectPercentPayload = d.version === "quota-v1";
 
   if (!Array.isArray(d.entries)) {
     if (strict) {
@@ -145,6 +147,7 @@ function parseQuotaPayloadCore(
     }
 
     const e = item as {
+      kind?: unknown;
       name?: unknown;
       label?: unknown;
       percentRemaining?: unknown;
@@ -170,7 +173,8 @@ function parseQuotaPayloadCore(
       typeof e.percentRemaining === "number" && Number.isFinite(e.percentRemaining)
         ? e.percentRemaining
         : 100;
-    const pct = rawPct > 0 && rawPct <= 1 ? rawPct * 100 : rawPct;
+    const isDirectPercent = isDirectPercentPayload || e.kind === "percent";
+    const pct = !isDirectPercent && rawPct > 0 && rawPct <= 1 ? rawPct * 100 : rawPct;
     const boundedPct = Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
 
     const is5h = name.includes("5h") || name.includes("rate_limit") || name.includes("primary");
@@ -410,8 +414,9 @@ export function getEffectiveQuotaPct(
   // Si no se especifica familia, evaluar la cuota primaria de CPAM (Gemini por defecto para la flota)
   // evitando que el agotamiento exclusivo de Claude bloquee una cuenta que corre Gemini al 100%.
   if (typeof quotaInfo.gemini5hPct === "number" && typeof quotaInfo.claudeWeeklyPct === "number") {
-    // Si la cuenta tiene gemini al 100% y claude weekly al 0%, la cuota disponible para gemini es 100%
-    return quotaInfo.gemini5hPct;
+    return typeof quotaInfo.geminiWeeklyPct === "number"
+      ? Math.min(quotaInfo.gemini5hPct, quotaInfo.geminiWeeklyPct)
+      : quotaInfo.gemini5hPct;
   }
 
   const candidates: number[] = [];

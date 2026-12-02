@@ -203,14 +203,21 @@ export async function fetchAccountQuota(prefix: string): Promise<AccountQuotaSum
 
     for (const row of rows) {
       const l = row.label.toLowerCase();
-      if (l.includes("gemini")) family = "Gemini";
-      else if (l.includes("claude")) family = "Claude";
-      else if (l.includes("gpt") || l.includes("codex") || l.includes("openai")) family = "GPT";
+      const rowFamily = l.includes("gemini")
+        ? "Gemini"
+        : l.includes("claude")
+          ? "Claude"
+          : l.includes("gpt") || l.includes("codex") || l.includes("openai")
+            ? "GPT"
+            : null;
+      if (rowFamily && family === "AI") family = rowFamily;
 
       const is5h = /5h|rolling|hour|primary/i.test(row.label);
       const isWeek = /week|semanal|monthly/i.test(row.label);
 
-      const label = is5h ? "5h" : isWeek ? "Sem" : row.label.slice(0, 10);
+      const windowLabel = is5h ? "5h" : isWeek ? "Sem" : row.label.slice(0, 10);
+      const shortFam = rowFamily === "Gemini" ? "Gem" : rowFamily === "Claude" ? "Cla" : rowFamily;
+      const label = shortFam ? `${shortFam} ${windowLabel}` : windowLabel;
       const resetStr = humanizeReset(row.resetMs);
 
       entries.push({

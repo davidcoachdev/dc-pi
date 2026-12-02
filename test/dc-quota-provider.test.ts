@@ -99,3 +99,33 @@ test("getCachedAccountQuotas never writes to console.error even when OpenCode is
     clearCachedQuotasForTesting();
   }
 });
+
+test("fetchAccountQuota preserves family distinction in labels and keeps primary family", async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        version: "quota-v1",
+        entries: [
+          { kind: "percent", name: "Gemini (Weekly)", label: "Gemini Weekly", percentRemaining: 97.6 },
+          { kind: "percent", name: "Gemini (5h)", label: "Gemini 5h", percentRemaining: 100 },
+          { kind: "percent", name: "Claude (Weekly)", label: "Claude Weekly", percentRemaining: 50 },
+          { kind: "percent", name: "Claude (5h)", label: "Claude 5h", percentRemaining: 40 },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+
+  try {
+    const summary = await fetchAccountQuota("ac-99");
+    assert.ok(summary);
+    assert.equal(summary.family, "Gemini");
+    assert.deepEqual(
+      summary.entries.map((e) => e.label),
+      ["Gem Sem", "Gem 5h", "Cla Sem", "Cla 5h"],
+    );
+    assert.equal(summary.collapsedSummary, "ac-99-100%-97.6%");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
