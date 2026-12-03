@@ -10,7 +10,7 @@ import {
   saveFleetState,
   withFleetLock,
 } from "../src/features/dc-agents/core/dc-taxi-dispatcher.ts";
-import { isVipAccount, VIP_ACCOUNTS, discoverVipAccounts } from "../src/features/dc-agents/core/dc-taxi-accounts.ts";
+import { isVipAccount, VIP_ACCOUNTS, discoverVipAccounts, discoverCpamAccounts } from "../src/features/dc-agents/core/dc-taxi-accounts.ts";
 import { resolveExecutionModel } from "../src/features/dc-agents/core/dc-effort-policy.ts";
 import dcAgentsExtension, { extractAccountFromModelId } from "../src/features/dc-agents/dc-agents.ts";
 
@@ -37,8 +37,9 @@ test("dc-taxi-vip: isVipAccount reconoce correctamente cc1..cc5, cuentas uc* y r
   assert.equal(isVipAccount("cc"), false);
   assert.equal(isVipAccount(undefined), false);
 
-  assert.ok(discoverVipAccounts().includes("uc01"));
-  assert.ok(discoverVipAccounts().includes("zerolimit"));
+  const missingModelsPath = path.join(os.tmpdir(), `dc-vip-missing-${Date.now()}.json`);
+  assert.ok(discoverVipAccounts(missingModelsPath).includes("uc01"));
+  assert.ok(discoverVipAccounts(missingModelsPath).includes("zerolimit"));
 
   // Verificar unificación entre discoverVipAccounts(models.json) e isVipAccount()
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-vip-models-"));
@@ -368,6 +369,8 @@ test("dc-taxi-vip: dc-agents no filtra listeners duplicados en process.on('exit'
     assert.equal(extractAccountFromModelId("cpam/CC5/gpt-6.1-sol"), "cc5");
     assert.equal(extractAccountFromModelId("cpam/UC-01/claude-opus-4-6-thinking"), "uc-01");
     assert.equal(extractAccountFromModelId("cpam/uc_02/claude-opus-4-6-thinking"), "uc_02");
+    assert.equal(extractAccountFromModelId("cpam/cc-01/gpt-6.1-sol"), "cc-01");
+    assert.equal(extractAccountFromModelId("zerolimit/zero-code"), "zerolimit");
     assert.equal(extractAccountFromModelId("cpam/nan-01/gemini-3.8-flash-high"), undefined);
     assert.equal(extractAccountFromModelId("cpam/nan/gemini-3.8-flash-high"), undefined);
 
@@ -387,11 +390,27 @@ test("dc-taxi-vip: dc-agents no filtra listeners duplicados en process.on('exit'
 test("dc-taxi-vip: loadFleetState purga automáticamente unidades obsoletas (como asiento) que ya no son CPAM ni VIPs", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-purge-stale-fleet-"));
   const fleetPath = path.join(tmpDir, "fleet.json");
+  const agentDir = path.join(tmpDir, "agent");
+  fs.mkdirSync(agentDir, { recursive: true });
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
 
   try {
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    fs.writeFileSync(
+      path.join(agentDir, "models.json"),
+      JSON.stringify({
+        providers: {
+          cpam: {
+            models: [{ id: "ac-01/gemini-3.8-flash-high" }],
+          },
+        },
+      }),
+      "utf8",
+    );
+
     const initialState = {
       fleet: {
-        ac01: { account: "ac01", status: "libre", passenger: null, tier: "standard" },
+        "ac-01": { account: "ac-01", status: "libre", passenger: null, tier: "standard" },
         asiento: { account: "asiento", status: "libre", passenger: null, tier: "vip" },
         legacy_phantom: { account: "legacy_phantom", status: "libre", passenger: null },
       },
@@ -403,9 +422,105 @@ test("dc-taxi-vip: loadFleetState purga automáticamente unidades obsoletas (com
     // Cargar estado sin defaultAccounts para que corra el descubrimiento y la reconciliación
     const loaded = loadFleetState(fleetPath);
 
-    assert.ok(loaded.fleet["ac01"], "Cuenta activa ac01 debe permanecer");
+    assert.ok(loaded.fleet["ac-01"], "Cuenta activa ac-01 debe permanecer");
     assert.equal(loaded.fleet["asiento"], undefined, "Cuenta obsoleta 'asiento' debe ser purgada");
     assert.equal(loaded.fleet["legacy_phantom"], undefined, "Cuenta fantasma debe ser purgada");
+  } finally {
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("dc-taxi-vip: discoverCpamAccounts filtra legacy acXX cuando existen ac-XX y preserva fallback sin archivos", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-cpam-discover-"));
+  const modelsJsonPath = path.join(tmpDir, "models.json");
+  const modelsStorePath = path.join(tmpDir, "models-store.json");
+
+  try {
+    // 1. Cuando existen cuentas ac-XX, filtra ac01/ac02 legacy de models.json y models-store.json y ordena natural
+    fs.writeFileSync(
+      modelsJsonPath,
+      JSON.stringify({
+        providers: {
+          cpam: {
+            models: [
+              { id: "ac01/gemini-3.8-flash-high" },
+              { id: "ac-48/gemini-3.8-flash-high" },
+              { id: "ac-02/gemini-3.8-flash-tiered" },
+              { id: "ac-10/gemini-3.8-flash-high" },
+            ],
+          },
+        },
+      }),
+      "utf8",
+    );
+    fs.writeFileSync(
+      modelsStorePath,
+      JSON.stringify({
+        cpam: {
+          models: [
+            { id: "ac02/gemini-3.8-flash-high" },
+            { id: "ac-03/gemini-3.8-flash-high" },
+          ],
+        },
+      }),
+      "utf8",
+    );
+
+    const discovered = discoverCpamAccounts(modelsJsonPath, modelsStorePath);
+    assert.deepEqual(discovered, ["ac-02", "ac-03", "ac-10", "ac-48"]);
+
+    // 2. Fallback sin archivos preserva ac01..ac50 para compatibilidad con tests aislados
+    const fallback = discoverCpamAccounts(
+      path.join(tmpDir, "missing-models.json"),
+      path.join(tmpDir, "missing-store.json"),
+    );
+    assert.equal(fallback.length, 50);
+    assert.equal(fallback[0], "ac01");
+    assert.equal(fallback[49], "ac50");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("dc-taxi-vip: discoverVipAccounts retorna solo VIPs configuradas sin inyectar DEFAULT_VIP_ACCOUNTS y filtra legacy cc/uc", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-vip-exact-"));
+  const modelsJsonPath = path.join(tmpDir, "models.json");
+
+  try {
+    fs.writeFileSync(
+      modelsJsonPath,
+      JSON.stringify({
+        providers: {
+          cpam: {
+            models: [
+              { id: "cc-01/gpt-6.1-sol" },
+              { id: "cc1/gpt-6.1-sol" },
+              { id: "uc-03/claude-opus-4-6" },
+              { id: "uc01/claude-opus-4-6" },
+              { id: "ac-02/gemini-3.8-flash-tiered" },
+            ],
+          },
+          zerolimit: {
+            models: [{ id: "zero-code" }],
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const vips = discoverVipAccounts(modelsJsonPath);
+    assert.deepEqual(vips, ["cc-01", "uc-03", "zerolimit"]);
+
+    // Fallback cuando no existe models.json retorna DEFAULT_VIP_ACCOUNTS incluyendo zerolimit
+    const fallback = discoverVipAccounts(path.join(tmpDir, "nonexistent.json"));
+    assert.ok(fallback.includes("cc1"));
+    assert.ok(fallback.includes("uc01"));
+    assert.ok(fallback.includes("zerolimit"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

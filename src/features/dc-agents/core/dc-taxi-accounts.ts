@@ -82,8 +82,15 @@ export function discoverCpamAccounts(
     }
   }
 
-  // Ordenar alfanumérico natural (ac01, ac02, ..., ac10, ac11, ...)
-  return Array.from(accounts).sort((a, b) =>
+  // Si existen prefijos con guion (ac-01..ac-50), filtrar los legacy sin guion (ac01..ac50)
+  const allAccounts = Array.from(accounts);
+  const hasHyphenated = allAccounts.some((ac) => /^ac-\d+$/i.test(ac));
+  const filteredAccounts = hasHyphenated
+    ? allAccounts.filter((ac) => !/^ac\d+$/i.test(ac))
+    : allAccounts;
+
+  // Ordenar alfanumérico natural (ac-01, ac-02, ..., ac-10, ac-11, ...)
+  return filteredAccounts.sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true }),
   );
 }
@@ -120,17 +127,17 @@ export function isVipAccount(account?: string): boolean {
 export function discoverVipAccounts(
   modelsJsonPath: string = getDefaultModelsJsonPath(),
 ): string[] {
-  const vips = new Set<string>(DEFAULT_VIP_ACCOUNTS);
+  const discovered = new Set<string>();
 
   if (fs.existsSync(modelsJsonPath)) {
     try {
       const raw = fs.readFileSync(modelsJsonPath, "utf8");
       const data = JSON.parse(raw);
-      if (data?.providers) {
+      if (data?.providers && typeof data.providers === "object") {
         for (const provKey of Object.keys(data.providers)) {
           const lowerKey = provKey.toLowerCase();
           if (isVipAccount(lowerKey)) {
-            vips.add(lowerKey);
+            discovered.add(lowerKey);
           }
         }
       }
@@ -141,7 +148,7 @@ export function discoverVipAccounts(
           if (id.includes("/")) {
             const prefix = id.split("/")[0]?.toLowerCase();
             if (prefix && isVipAccount(prefix)) {
-              vips.add(prefix);
+              discovered.add(prefix);
             }
           }
         }
@@ -151,7 +158,23 @@ export function discoverVipAccounts(
     }
   }
 
-  return Array.from(vips).sort((a, b) =>
+  if (discovered.size === 0) {
+    return Array.from(DEFAULT_VIP_ACCOUNTS).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
+  }
+
+  const allDiscovered = Array.from(discovered);
+  const hasHyphenatedCc = allDiscovered.some((v) => /^cc-\d+$/i.test(v));
+  const hasHyphenatedUc = allDiscovered.some((v) => /^uc-\d+$/i.test(v));
+
+  const filtered = allDiscovered.filter((v) => {
+    if (hasHyphenatedCc && /^cc\d+$/i.test(v)) return false;
+    if (hasHyphenatedUc && /^uc\d+$/i.test(v)) return false;
+    return true;
+  });
+
+  return filtered.sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true }),
   );
 }
