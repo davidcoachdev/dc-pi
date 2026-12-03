@@ -6,7 +6,8 @@ import * as path from "node:path";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { DcModelsPanel, type ModelItem } from "../src/features/dc-models/dc-models-panel.ts";
-import dcModelsExtension, { persistDefaultModel } from "../src/features/dc-models/dc-models.ts";
+import dcModelsExtension, { openModelsSelector, persistDefaultModel } from "../src/features/dc-models/dc-models.ts";
+import { cliProxyClient } from "../src/integrations/dc-cliproxy/dc-cliproxy-client.ts";
 
 const dummyTheme: Pick<Theme, "fg" | "bg" | "bold"> = {
   fg: (_color: string, text: string) => text,
@@ -223,15 +224,132 @@ test("DcModelsPanel clean model name removes account prefix", () => {
     theme: dummyTheme,
     models: [
       { id: "ac03/gemini-3.8-flash-high", provider: "cpam", name: "AC03 · Gemini 3.8 Flash High" },
+      { id: "ac-02/gemini-3.8-flash-tiered", provider: "cpam", name: "AC-02 · Gemini 3.8 Flash Tiered" },
+      { id: "cc-01/gpt-6.1-sol", provider: "cpam", name: "CC-01 · GPT 6.1 Sol" },
+      { id: "uc-03/claude-opus-4-6", provider: "cpam", name: "UC-03 · Claude Opus 4 6" },
     ],
-    tabs: [{ id: "ac03", title: "AC03" }],
+    tabs: [
+      { id: "ac03", title: "AC03" },
+      { id: "ac-02", title: "AC-02" },
+      { id: "cc-01", title: "CC-01" },
+      { id: "uc-03", title: "UC-03" },
+    ],
     onApply: () => {},
     onCancel: () => {},
     requestRender: () => {},
   });
 
-  const lines = panel.render(80);
+  let lines = panel.render(80);
   assert.ok(lines.some((l) => l.includes("Gemini 3.8 Flash High") && !l.includes("AC03 · Gemini")));
+
+  panel.setFocus("tabs");
+  panel.handleInput("\x1b[B");
+  lines = panel.render(80);
+  assert.ok(lines.some((l) => l.includes("Gemini 3.8 Flash Tiered") && !l.includes("AC-02 · Gemini")));
+
+  panel.handleInput("\x1b[B");
+  lines = panel.render(80);
+  assert.ok(lines.some((l) => l.includes("GPT 6.1 Sol") && !l.includes("CC-01 · GPT")));
+
+  panel.handleInput("\x1b[B");
+  lines = panel.render(80);
+  assert.ok(lines.some((l) => l.includes("Claude Opus 4 6") && !l.includes("UC-03 · Claude")));
+});
+
+test("openModelsSelector replaces stale cpam models with live CLIProxy reload while preserving other providers", async () => {
+  const tmpAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-models-selector-test-"));
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const origGetModels = cliProxyClient.getModels.bind(cliProxyClient);
+  const origGetAuthFiles = cliProxyClient.getAuthFiles.bind(cliProxyClient);
+
+  try {
+    process.env.PI_CODING_AGENT_DIR = tmpAgentDir;
+    fs.writeFileSync(
+      path.join(tmpAgentDir, "models.json"),
+      JSON.stringify({
+        providers: {
+          cpam: {
+            models: [
+              { id: "ac01/legacy-stale-model", name: "AC01 · Legacy Stale Model" },
+            ],
+          },
+          zerolimit: {
+            models: [{ id: "zero-code", name: "Zero Code" }],
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    cliProxyClient.getAuthFiles = async () => ({ files: [] });
+    cliProxyClient.getModels = async () => [
+      { id: "ac-02/gemini-3.8-flash-tiered", context_window: 200000, max_tokens: 16384 },
+    ];
+
+    let onlineLines: string[] = [];
+    const mockCtx = {
+      hasUI: true,
+      mode: "tui",
+      modelRegistry: {
+        refresh: async () => {},
+        getAvailable: async () => [
+          { id: "ac01/legacy-stale-model", provider: "cpam", name: "AC01 · Legacy Stale Model" },
+          { id: "zero-code", provider: "zerolimit", name: "Zero Code" },
+        ],
+      },
+      ui: {
+        custom: async (factory: any) => {
+          const mockTui = { terminal: { rows: 40, columns: 100 }, requestRender: () => {} };
+          const comp = factory(mockTui, dummyTheme, {}, () => {});
+          onlineLines = comp.render(100);
+          return undefined;
+        },
+      },
+    } as any;
+    const mockPi = { setModel: async () => true, getThinkingLevel: () => "medium" } as any;
+
+    await openModelsSelector(mockCtx, mockPi);
+
+    // Disk models.json should have stale ac01 purged and only ac-02 live
+    const diskModels = JSON.parse(fs.readFileSync(path.join(tmpAgentDir, "models.json"), "utf8"));
+    assert.deepEqual(
+      diskModels.providers.cpam.models.map((m: any) => m.id),
+      ["ac-02/gemini-3.8-flash-tiered"],
+    );
+    assert.equal(diskModels.providers.zerolimit.models[0].id, "zero-code");
+
+    // And in-memory rendered panel must NOT include AC01 while preserving AC-02 and ZEROLIMIT
+    const onlineRendered = onlineLines.join("\n");
+    assert.ok(!onlineRendered.includes("AC01"), `Stale ac01 tab must be removed in-memory: ${onlineRendered}`);
+    assert.ok(onlineRendered.includes("AC-02"), "Live ac-02 tab must be present");
+    assert.ok(onlineRendered.includes("ZEROLIMIT"), "Non-cpam zerolimit provider must be preserved");
+
+    // Also verify offline CLIProxy (returns 0 models) leaves models unchanged
+    cliProxyClient.getModels = async () => [];
+    let offlineLines: string[] = [];
+    const offlineCtx = {
+      ...mockCtx,
+      ui: {
+        custom: async (factory: any) => {
+          const mockTui = { terminal: { rows: 40, columns: 100 }, requestRender: () => {} };
+          const comp = factory(mockTui, dummyTheme, {}, () => {});
+          offlineLines = comp.render(100);
+          return undefined;
+        },
+      },
+    };
+    await openModelsSelector(offlineCtx, mockPi);
+    assert.ok(offlineLines.some((l) => l.includes("AC01")), "When CLIProxy is offline (0 models), existing models remain");
+  } finally {
+    cliProxyClient.getModels = origGetModels;
+    cliProxyClient.getAuthFiles = origGetAuthFiles;
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
+    fs.rmSync(tmpAgentDir, { recursive: true, force: true });
+  }
 });
 
 test("DcModelsPanel viewport autoscrolls long model lists (e.g. opencode) to keep active item and last item visible", () => {

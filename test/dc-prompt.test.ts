@@ -56,6 +56,8 @@ import {
   openPromptAnimPicker,
 } from "../src/features/dc-prompt/views/dc-prompt-anim-picker.ts";
 import { writePromptPrefs } from "../src/features/dc-prompt/core/dc-prompt-prefs.ts";
+import { saveFleetState } from "../src/features/dc-agents/core/dc-taxi-dispatcher.ts";
+import { getDcTaxisPaths } from "../src/core/dc-paths.ts";
 
 // Ensure clean deterministic default prefs for test runs
 writePromptPrefs({ animation: "kitt", enabled: true, frame: "double" });
@@ -290,6 +292,98 @@ test("buildPromptStatusLine responsive layout (wide, medium, compact)", () => {
   const critical = buildPromptStatusLine(mockPi, mockCriticalCtx, 120);
   assert.ok(critical.includes("90%"));
   stopPulseTimer();
+});
+
+test("buildPromptStatusLine does not double-prefix ac-XX/VIP/zerolimit or prefix zerolimit provider", () => {
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const isolatedAgentDir = path.join(scratchHome, ".pi", "agent-status-test");
+  fs.mkdirSync(isolatedAgentDir, { recursive: true });
+  process.env.PI_CODING_AGENT_DIR = isolatedAgentDir;
+
+  try {
+    const fleetPath = getDcTaxisPaths().fleetState;
+    saveFleetState(
+      {
+        fleet: {
+          "ac-02": {
+            account: "ac-02",
+            status: "ocupado",
+            tier: "standard",
+            passenger: {
+              type: "orchestrator",
+              sessionId: "sess-prompt-prefix",
+              pid: process.pid,
+              startedAt: Date.now(),
+              heartbeatAt: Date.now(),
+            },
+          },
+        },
+        lastUpdated: Date.now(),
+        cycleDispatched: [],
+      },
+      fleetPath,
+    );
+
+    const mockPi = {
+      getThinkingLevel: () => "medium",
+    } as unknown as ExtensionAPI;
+
+    const makeCtx = (model: { id: string; provider?: string; contextWindow?: number }) =>
+      ({
+        model: { contextWindow: 200_000, ...model },
+        getContextUsage: () => ({ percent: 25, contextWindow: 200_000 }),
+        modelRegistry: { isUsingOAuth: () => false },
+        sessionManager: {
+          getSessionId: () => "sess-prompt-prefix",
+          getEntries: () => [],
+        },
+        ui: {
+          theme: {
+            fg: (_color: string, text: string) => text,
+            bold: (text: string) => text,
+          },
+        },
+      }) as unknown as ExtensionContext;
+
+    // 1. Hyphenated ac-17 already present -> must NOT double-prefix with ac-02/
+    const hyphenLine = buildPromptStatusLine(
+      mockPi,
+      makeCtx({ id: "ac-17/gemini-3.8-flash-tiered", provider: "cpam" }),
+      120,
+    );
+    assert.ok(hyphenLine.includes("ac-17/gemini-3.8-flash-tiered"));
+    assert.ok(!hyphenLine.includes("ac-02/ac-17"), `Must not double-prefix ac-17: ${hyphenLine}`);
+
+    // 2. zerolimit provider with unprefixed zero-code -> must NOT prepend ac-02/
+    const zeroProviderLine = buildPromptStatusLine(
+      mockPi,
+      makeCtx({ id: "zero-code", provider: "zerolimit" }),
+      120,
+    );
+    assert.ok(zeroProviderLine.includes("zero-code"));
+    assert.ok(!zeroProviderLine.includes("ac-02/zero-code"), `Must not prefix zerolimit model: ${zeroProviderLine}`);
+
+    // 3. cc-01 / uc-03 / zerolimit prefixes -> must NOT prepend ac-02/
+    const vipCcLine = buildPromptStatusLine(mockPi, makeCtx({ id: "cc-01/gpt-6.1-sol", provider: "cpam" }), 120);
+    assert.ok(!vipCcLine.includes("ac-02/cc-01"), `Must not double-prefix cc-01: ${vipCcLine}`);
+
+    const vipUcLine = buildPromptStatusLine(mockPi, makeCtx({ id: "uc-03/claude-opus-4-6", provider: "cpam" }), 120);
+    assert.ok(!vipUcLine.includes("ac-02/uc-03"), `Must not double-prefix uc-03: ${vipUcLine}`);
+
+    // 4. Unprefixed cpam model -> SHOULD prepend assigned taxi ac-02/
+    const unprefixedLine = buildPromptStatusLine(
+      mockPi,
+      makeCtx({ id: "gemini-3.8-flash-tiered", provider: "cpam" }),
+      120,
+    );
+    assert.ok(unprefixedLine.includes("ac-02/gemini-3.8-flash-tiered"), `Should prepend active taxi: ${unprefixedLine}`);
+  } finally {
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
+  }
 });
 
 test("DcPromptEditor renders DOS double frame, idle username, and statusLine", () => {

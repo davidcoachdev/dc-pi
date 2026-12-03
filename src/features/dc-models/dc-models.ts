@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { openDcModal } from "../../ui/dc-modal.ts";
 import { cliProxyClient } from "../../integrations/dc-cliproxy/dc-cliproxy-client.ts";
 import { accountCoordinator } from "../../integrations/dc-cliproxy/dc-account-coordinator.ts";
-import { syncLiveCliProxyModels, reloadLiveCliProxyModels } from "./core/dc-models-sync.ts";
+import { reloadLiveCliProxyModels } from "./core/dc-models-sync.ts";
 import { dcNotifier } from "../../integrations/dc-notify/dc-notifier.ts";
 import { DcModelsPanel, type ModelAccountTab, type ModelItem, type EffortLevel } from "./dc-models-panel.ts";
 import { resolveRecommendedContextWindow, resolveSafeMaxTokens } from "./core/dc-model-calibration.ts";
@@ -103,9 +103,18 @@ export async function openModelsSelector(
     /* si falla el fallback, seguimos con lo que tenemos */
   }
 
-  // 2. Sincronizar dinámicamente con los modelos en vivo de CLIProxy (/v1/models)
-  const syncRes = await syncLiveCliProxyModels(models, { persistToDisk: true });
-  models = syncRes.merged;
+  // 2. Recargar dinámicamente el catálogo en vivo de CLIProxy (/v1/models), purgando obsoletos
+  try {
+    const reloadRes = await reloadLiveCliProxyModels({ persistToDisk: true });
+    if (reloadRes.models.length > 0) {
+      models = [
+        ...models.filter((m) => String(m.provider ?? "").toLowerCase() !== "cpam"),
+        ...reloadRes.models,
+      ];
+    }
+  } catch {
+    /* si CLIProxy no responde, conservar models sin cambios */
+  }
 
   // 3. Calibrar ventanas de contexto defensivas y tokens de salida seguros (inspirado en Joker/CPAM)
   for (const m of models) {
