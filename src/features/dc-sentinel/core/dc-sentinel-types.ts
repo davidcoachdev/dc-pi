@@ -182,6 +182,60 @@ export interface SentinelRelation {
   createdAt?: string;
 }
 
+// ============================================================================
+// Canonical Knowledge Graph Types (Entities, Relations & Links)
+// ============================================================================
+
+export type SentinelEntityType =
+  | "file"
+  | "concept"
+  | "component"
+  | "task"
+  | "dependency";
+
+export type SentinelEntityRelationType =
+  | "modifies"
+  | "depends_on"
+  | "references"
+  | "implements"
+  | "relates_to";
+
+export interface SentinelEntity {
+  id?: number;
+  project: string;
+  project_path?: string;
+  type: SentinelEntityType;
+  canonicalName: string;
+  displayName: string;
+  metadata?: Record<string, unknown>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SentinelEntityRelation {
+  id?: number;
+  sourceEntityId: number;
+  targetEntityId: number;
+  relationType: SentinelEntityRelationType;
+  weight?: number;
+  createdAt?: string;
+}
+
+export interface SentinelNoteEntityLink {
+  id?: number;
+  noteId: number;
+  entityId: number;
+  role: "modifies" | "introduces" | "documents" | "fixes" | "relates_to";
+  createdAt?: string;
+}
+
+export interface SentinelGraphNeighbor {
+  entity: SentinelEntity;
+  distance: number;
+  relationType?: SentinelEntityRelationType;
+  linkedNotes: SentinelNote[];
+}
+
 export interface MemoryChipItem {
   id: string | number;
   text: string;
