@@ -6,7 +6,12 @@ import { getDcStudioDir, getDcSentinelPaths } from "../../../core/dc-paths.ts";
 import type {
   MemoryChipItem,
   SentinelActor,
+  SentinelEntity,
+  SentinelEntityRelation,
+  SentinelEntityType,
+  SentinelGraphNeighbor,
   SentinelNote,
+  SentinelNoteEntityLink,
   SentinelNoteType,
   SentinelProcedure,
   SentinelRelation,
@@ -213,6 +218,51 @@ export class SentinelDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_links_source ON links(source_id);
       CREATE INDEX IF NOT EXISTS idx_links_target ON links(target_id);
+
+      CREATE TABLE IF NOT EXISTS entities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        project_path TEXT,
+        type TEXT NOT NULL,
+        canonical_name TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        metadata_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(project, type, canonical_name)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_entities_lookup ON entities(project, type, canonical_name);
+      CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(canonical_name);
+
+      CREATE TABLE IF NOT EXISTS entity_relations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_entity_id INTEGER NOT NULL,
+        target_entity_id INTEGER NOT NULL,
+        relation_type TEXT NOT NULL,
+        weight REAL NOT NULL DEFAULT 1.0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (source_entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+        FOREIGN KEY (target_entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+        UNIQUE(source_entity_id, target_entity_id, relation_type)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_entity_rel_source ON entity_relations(source_entity_id);
+      CREATE INDEX IF NOT EXISTS idx_entity_rel_target ON entity_relations(target_entity_id);
+
+      CREATE TABLE IF NOT EXISTS note_entity_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        note_id INTEGER NOT NULL,
+        entity_id INTEGER NOT NULL,
+        role TEXT NOT NULL DEFAULT 'relates_to',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE,
+        FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+        UNIQUE(note_id, entity_id, role)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_note_entity_note ON note_entity_links(note_id);
+      CREATE INDEX IF NOT EXISTS idx_note_entity_entity ON note_entity_links(entity_id);
     `);
 
     // Unknown historical provenance remains NULL; no attribution by current root.
@@ -812,6 +862,205 @@ export class SentinelDatabase {
       relationsCount: linksRow?.cnt ?? 0,
       activeProjects: projectsRows.map((r) => r.project),
       dbPath: this.dbPath,
+    };
+  }
+
+  // ==========================================================================
+  // Canonical Knowledge Graph Operations (Entities, Relations & Links)
+  // ==========================================================================
+
+  upsertEntity(entity: Omit<SentinelEntity, "id">): SentinelEntity {
+    const project = entity.project || this.currentProject;
+    const projectPath = entity.project_path ? path.resolve(entity.project_path) : this.projectRoot;
+    const metadataStr = entity.metadata ? JSON.stringify(entity.metadata) : null;
+
+    const existing = this.getEntity(project, entity.type, entity.canonicalName);
+    if (existing && existing.id) {
+      this.db
+        .prepare(`
+          UPDATE entities
+          SET display_name = ?, metadata_json = ?, project_path = ?, updated_at = datetime('now')
+          WHERE id = ?
+        `)
+        .run(entity.displayName || existing.displayName, metadataStr, projectPath, existing.id);
+
+      return {
+        ...existing,
+        displayName: entity.displayName || existing.displayName,
+        metadata: entity.metadata ?? existing.metadata,
+        project_path: projectPath,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    const stmt = this.db.prepare(`
+      INSERT INTO entities (
+        project, project_path, type, canonical_name, display_name, metadata_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    `);
+
+    const result = stmt.run(
+      project,
+      projectPath,
+      entity.type,
+      entity.canonicalName,
+      entity.displayName,
+      metadataStr,
+    );
+
+    return {
+      ...entity,
+      id: Number(result.lastInsertRowid),
+      project,
+      project_path: projectPath,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  getEntity(project: string, type: SentinelEntityType, canonicalName: string): SentinelEntity | null {
+    const row = this.db
+      .prepare(`
+        SELECT * FROM entities
+        WHERE project = ? AND type = ? AND canonical_name = ?
+        LIMIT 1
+      `)
+      .get(project, type, canonicalName) as any;
+
+    if (!row) return null;
+    return this.mapEntityRow(row);
+  }
+
+  getEntityById(id: number): SentinelEntity | null {
+    const row = this.db.prepare("SELECT * FROM entities WHERE id = ?").get(id) as any;
+    if (!row) return null;
+    return this.mapEntityRow(row);
+  }
+
+  saveEntityRelation(relation: Omit<SentinelEntityRelation, "id">): SentinelEntityRelation {
+    const stmt = this.db.prepare(`
+      INSERT INTO entity_relations (source_entity_id, target_entity_id, relation_type, weight, created_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(source_entity_id, target_entity_id, relation_type) DO UPDATE SET
+        weight = excluded.weight
+    `);
+
+    const result = stmt.run(
+      relation.sourceEntityId,
+      relation.targetEntityId,
+      relation.relationType,
+      relation.weight ?? 1.0,
+    );
+
+    return {
+      ...relation,
+      id: Number(result.lastInsertRowid),
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  linkNoteToEntity(noteId: number, entityId: number, role: SentinelNoteEntityLink["role"] = "relates_to"): void {
+    this.db
+      .prepare(`
+        INSERT OR IGNORE INTO note_entity_links (note_id, entity_id, role, created_at)
+        VALUES (?, ?, ?, datetime('now'))
+      `)
+      .run(noteId, entityId, role);
+  }
+
+  getEntitiesForNote(noteId: number): Array<SentinelEntity & { role: string }> {
+    const rows = this.db
+      .prepare(`
+        SELECT e.*, l.role FROM note_entity_links l
+        JOIN entities e ON e.id = l.entity_id
+        WHERE l.note_id = ?
+        ORDER BY l.created_at ASC
+      `)
+      .all(noteId) as any[];
+
+    return rows.map((r) => ({
+      ...this.mapEntityRow(r),
+      role: r.role,
+    }));
+  }
+
+  getNotesForEntity(entityId: number, limit = 10): SentinelNote[] {
+    const rows = this.db
+      .prepare(`
+        SELECT n.* FROM note_entity_links l
+        JOIN notes n ON n.id = l.note_id
+        WHERE l.entity_id = ? AND n.deleted_at IS NULL
+        ORDER BY n.updated_at DESC
+        LIMIT ?
+      `)
+      .all(entityId, limit) as any[];
+
+    return rows.map((r) => this.mapNoteRow(r));
+  }
+
+  traverseEntityGraph(
+    startEntityId: number,
+    maxHops = 2,
+    maxEntities = 20,
+  ): SentinelGraphNeighbor[] {
+    const visited = new Set<number>([startEntityId]);
+    const queue: Array<{ entityId: number; distance: number; relationType?: SentinelEntityRelation["relationType"] }> = [
+      { entityId: startEntityId, distance: 0 },
+    ];
+    const neighbors: SentinelGraphNeighbor[] = [];
+
+    while (queue.length > 0 && neighbors.length < maxEntities) {
+      const current = queue.shift()!;
+
+      if (current.distance > 0) {
+        const entity = this.getEntityById(current.entityId);
+        if (entity) {
+          const linkedNotes = this.getNotesForEntity(current.entityId, 5);
+          neighbors.push({
+            entity,
+            distance: current.distance,
+            relationType: current.relationType,
+            linkedNotes,
+          });
+        }
+      }
+
+      if (current.distance < maxHops) {
+        const relationRows = this.db
+          .prepare(`
+            SELECT target_entity_id as neighbor_id, relation_type FROM entity_relations WHERE source_entity_id = ?
+            UNION
+            SELECT source_entity_id as neighbor_id, relation_type FROM entity_relations WHERE target_entity_id = ?
+          `)
+          .all(current.entityId, current.entityId) as Array<{ neighbor_id: number; relation_type: SentinelEntityRelation["relationType"] }>;
+
+        for (const rel of relationRows) {
+          if (!visited.has(rel.neighbor_id)) {
+            visited.add(rel.neighbor_id);
+            queue.push({
+              entityId: rel.neighbor_id,
+              distance: current.distance + 1,
+              relationType: rel.relation_type,
+            });
+          }
+        }
+      }
+    }
+
+    return neighbors;
+  }
+
+  private mapEntityRow(r: any): SentinelEntity {
+    return {
+      id: r.id,
+      project: r.project,
+      project_path: r.project_path ?? undefined,
+      type: r.type as SentinelEntityType,
+      canonicalName: r.canonical_name,
+      displayName: r.display_name,
+      metadata: r.metadata_json ? JSON.parse(r.metadata_json) : undefined,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
     };
   }
 

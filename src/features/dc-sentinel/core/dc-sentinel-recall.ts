@@ -5,6 +5,7 @@ import type { SentinelRecallItem, SentinelRecallResult } from "./dc-sentinel-typ
 import { SentinelSharedCatalogue } from "./dc-sentinel-shared.ts";
 import { sanitizeMemoryDefense } from "./dc-sentinel-defense.ts";
 import { SentinelDatabase } from "./dc-sentinel-db.ts";
+import { canonicalizeFilePath } from "./dc-sentinel-deterministic-extractor.ts";
 
 /**
  * Presupuesto de caracteres para el bloque de Pre-Flight Recall en el prompt de sistema.
@@ -215,14 +216,46 @@ function performLocalRecall(
 
   const maxItems = options.limit ?? 3;
 
-  // 1. Motor Soberano Local: Buscar primero en SentinelDatabase (SQLite FTS5 trigrams)
+  // 1. Motor Soberano Local: Buscar primero en SentinelDatabase (SQLite FTS5 trigrams + Grafo Relacional)
   if (!options.observationsLoader) {
     try {
       const root = path.resolve(options.cwd || process.cwd());
-      const db = new SentinelDatabase(options.projectName || path.basename(root) || "default", root);
-      let dbResults;
+      const projectName = options.projectName || path.basename(root) || "default";
+      const db = new SentinelDatabase(projectName, root);
+      let dbResults: any[] = [];
       try {
-        dbResults = db.searchNotes(prompt, { limit: maxItems * 2 }).filter(recallSafe);
+        const textResults = db.searchNotes(prompt, { limit: maxItems * 2 }).filter(recallSafe);
+        
+        // 1.1 Exploración relacional por Grafo de Entidades (BFS Traversal a 2 saltos)
+        const referencedFiles = extractReferencedFiles(prompt);
+        const graphNotes: any[] = [];
+        const seenNoteIds = new Set<number>(textResults.map((n) => n.id).filter((id): id is number => typeof id === "number"));
+
+        for (const rf of referencedFiles) {
+          const canonical = canonicalizeFilePath(rf, root);
+          if (!canonical) continue;
+          const entity = db.getEntity(projectName, "file", canonical);
+          if (entity && entity.id) {
+            const direct = db.getNotesForEntity(entity.id, 5);
+            for (const dn of direct) {
+              if (dn.id && !seenNoteIds.has(dn.id) && recallSafe(dn)) {
+                seenNoteIds.add(dn.id);
+                graphNotes.push({ ...dn, _graphOrigin: "direct" });
+              }
+            }
+            const neighbors = db.traverseEntityGraph(entity.id, 2, 8);
+            for (const nb of neighbors) {
+              for (const ln of nb.linkedNotes) {
+                if (ln.id && !seenNoteIds.has(ln.id) && recallSafe(ln)) {
+                  seenNoteIds.add(ln.id);
+                  graphNotes.push({ ...ln, _graphOrigin: "neighbor", _distance: nb.distance });
+                }
+              }
+            }
+          }
+        }
+
+        dbResults = [...graphNotes, ...textResults];
       } finally {
         db.close();
       }
@@ -231,6 +264,10 @@ function performLocalRecall(
         // Grounding Gate: evaluar frescura de los ítems de base de datos
         const evaluatedItems = dbResults.map((n) => {
           const freshness = verifyItemFreshness(n, options.cwd);
+          let baseScore = 5;
+          if (n._graphOrigin === "direct") baseScore = 8;
+          else if (n._graphOrigin === "neighbor") baseScore = 6;
+
           return {
             item: {
               id: n.id ?? 0,
@@ -238,14 +275,14 @@ function performLocalRecall(
               title: n.title,
               content: n.content,
               scope: n.scope || "project",
-              score: freshness.isStale ? 1 : 5,
+              score: freshness.isStale ? 1 : baseScore,
               createdAt: n.createdAt,
             },
             isStale: freshness.isStale,
           };
         });
 
-        // Priorizar notas frescas sobre las obsoletas
+        // Priorizar notas frescas sobre las obsoletas y ordenar por score
         evaluatedItems.sort((a, b) => {
           if (a.isStale !== b.isStale) return a.isStale ? 1 : -1;
           return b.item.score - a.item.score;

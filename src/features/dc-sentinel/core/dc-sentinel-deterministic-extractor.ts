@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import * as path from "node:path";
 import type {
   SentinelNote,
   SentinelNoteType,
@@ -8,7 +9,7 @@ import type {
   SentinelProcedure,
 } from "./dc-sentinel-types.ts";
 import { SENTINEL_TYPE_GLYPHS } from "./dc-sentinel-types.ts";
-import { normalizeTextForHash, sentinelNoteFingerprint } from "./dc-sentinel-db.ts";
+import { normalizeTextForHash, sentinelNoteFingerprint, SentinelDatabase } from "./dc-sentinel-db.ts";
 
 export interface SessionGitStats {
   filesChanged: string[];
@@ -677,5 +678,119 @@ export async function compileDeterministicSessionSummary(
     blastRadius,
     hasErrors: allErrors.length > 0,
     notesToPersist,
+  };
+}
+
+/**
+ * Normaliza una ruta a formato relativo canónico POSIX con respecto a projectRoot.
+ * Rechaza o limpia secuencias de escape, traversal '..' y barras invertidas de Windows.
+ */
+export function canonicalizeFilePath(rawPath: string, projectRoot?: string): string {
+  if (!rawPath || typeof rawPath !== "string") return "";
+  const cleaned = rawPath.trim().replace(/\\/g, "/");
+  const root = projectRoot ? path.resolve(projectRoot).replace(/\\/g, "/") : "";
+
+  let candidate = cleaned;
+  if (root && path.isAbsolute(candidate)) {
+    const rel = path.relative(root, candidate).replace(/\\/g, "/");
+    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+      candidate = rel;
+    }
+  }
+
+  // Normalizar segmentos './', '//'
+  const parts = candidate.split("/").filter((p) => p.length > 0 && p !== ".");
+  const stack: string[] = [];
+  for (const part of parts) {
+    if (part === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") {
+        stack.pop();
+      }
+    } else {
+      stack.push(part);
+    }
+  }
+
+  return stack.join("/");
+}
+
+/**
+ * Sincroniza las entidades y relaciones canónicas de una nota recién guardada en el Grafo de SQLite.
+ * Operación 100% determinista, atómica y sin LLM.
+ */
+export function syncNoteEntitiesToGraph(
+  db: SentinelDatabase,
+  note: SentinelNote,
+  projectRoot: string,
+): { fileEntities: number; conceptEntities: number; relationsCreated: number } {
+  if (!note.id) return { fileEntities: 0, conceptEntities: 0, relationsCreated: 0 };
+
+  const project = note.project || "default";
+  const root = projectRoot ? path.resolve(projectRoot) : db.getProjectRoot();
+  const createdEntities: Array<{ id: number; type: string }> = [];
+  let relationsCreated = 0;
+
+  // 1. Archivos afectados -> entidades de tipo 'file' y enlaces 'modifies'
+  if (Array.isArray(note.filesAffected)) {
+    for (const rawFile of note.filesAffected) {
+      const canonical = canonicalizeFilePath(rawFile, root);
+      if (!canonical) continue;
+
+      const entity = db.upsertEntity({
+        project,
+        project_path: root,
+        type: "file",
+        canonicalName: canonical,
+        displayName: path.basename(canonical),
+      });
+
+      if (entity.id) {
+        db.linkNoteToEntity(note.id, entity.id, "modifies");
+        createdEntities.push({ id: entity.id, type: "file" });
+      }
+    }
+  }
+
+  // 2. Conceptos -> entidades de tipo 'concept' y enlaces 'introduces'
+  if (Array.isArray(note.concepts)) {
+    for (const concept of note.concepts) {
+      if (!concept || typeof concept !== "string") continue;
+      const canonicalConcept = concept.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+
+      const entity = db.upsertEntity({
+        project,
+        project_path: root,
+        type: "concept",
+        canonicalName: canonicalConcept,
+        displayName: concept,
+      });
+
+      if (entity.id) {
+        db.linkNoteToEntity(note.id, entity.id, "introduces");
+        createdEntities.push({ id: entity.id, type: "concept" });
+      }
+    }
+  }
+
+  // 3. Relaciones co-change entre archivos afectados en el mismo cambio
+  const fileIds = createdEntities.filter((e) => e.type === "file").map((e) => e.id);
+  if (fileIds.length >= 2 && fileIds.length <= 10) {
+    for (let i = 0; i < fileIds.length; i++) {
+      for (let j = i + 1; j < fileIds.length; j++) {
+        db.saveEntityRelation({
+          sourceEntityId: fileIds[i],
+          targetEntityId: fileIds[j],
+          relationType: "references",
+          weight: 1.0,
+        });
+        relationsCreated++;
+      }
+    }
+  }
+
+  return {
+    fileEntities: fileIds.length,
+    conceptEntities: createdEntities.length - fileIds.length,
+    relationsCreated,
   };
 }

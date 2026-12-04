@@ -16,6 +16,7 @@ import {
   extractDeterministicNotes,
   extractDeterministicProcedures,
   extractSessionGitStats,
+  syncNoteEntitiesToGraph,
 } from "./core/dc-sentinel-deterministic-extractor.ts";
 import { globalLeaseManager } from "./core/dc-sentinel-lease.ts";
 import { appendDcSystemPromptOnce } from "../../core/dc-append-system-prompt.ts";
@@ -254,7 +255,14 @@ export default function dcSentinelExtension(
 
       const notes = extractDeterministicNotes([completedTurn], projName, gitStats);
       for (const n of notes) {
-        db?.saveNote({ ...n, project_path: root });
+        const saved = db?.saveNote({ ...n, project_path: root });
+        if (saved && saved.id && db instanceof SentinelDatabase) {
+          try {
+            syncNoteEntitiesToGraph(db, saved, root);
+          } catch {
+            /* best-effort */
+          }
+        }
       }
 
       const procedures = extractDeterministicProcedures([completedTurn], projName, gitStats);
