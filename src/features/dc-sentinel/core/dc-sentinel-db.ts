@@ -3,6 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getDcStudioDir, getDcSentinelPaths } from "../../../core/dc-paths.ts";
+import { cosineSimilarity } from "./dc-sentinel-rrf.ts";
 import type {
   MemoryChipItem,
   SentinelActor,
@@ -263,6 +264,17 @@ export class SentinelDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_note_entity_note ON note_entity_links(note_id);
       CREATE INDEX IF NOT EXISTS idx_note_entity_entity ON note_entity_links(entity_id);
+
+      CREATE TABLE IF NOT EXISTS note_embeddings (
+        note_id INTEGER PRIMARY KEY,
+        dimensions INTEGER NOT NULL,
+        embedding_json TEXT NOT NULL,
+        model_id TEXT NOT NULL DEFAULT 'e5-small-v2',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_note_embeddings_model ON note_embeddings(model_id);
     `);
 
     // Unknown historical provenance remains NULL; no attribution by current root.
@@ -1048,6 +1060,85 @@ export class SentinelDatabase {
     }
 
     return neighbors;
+  }
+
+  // ==========================================================================
+  // Vector Operations (Pure JS Cosine Search & Embedding Persistence)
+  // ==========================================================================
+
+  saveNoteEmbedding(noteId: number, embedding: number[], modelId = "e5-small-v2"): void {
+    if (!embedding || embedding.length === 0) return;
+    this.db
+      .prepare(`
+        INSERT INTO note_embeddings (note_id, dimensions, embedding_json, model_id, created_at)
+        VALUES (?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(note_id) DO UPDATE SET
+          dimensions = excluded.dimensions,
+          embedding_json = excluded.embedding_json,
+          model_id = excluded.model_id
+      `)
+      .run(noteId, embedding.length, JSON.stringify(embedding), modelId);
+  }
+
+  getNoteEmbedding(noteId: number): number[] | null {
+    const row = this.db.prepare("SELECT embedding_json FROM note_embeddings WHERE note_id = ?").get(noteId) as any;
+    if (!row?.embedding_json) return null;
+    try {
+      return JSON.parse(row.embedding_json);
+    } catch {
+      return null;
+    }
+  }
+
+  searchNotesVector(
+    queryEmbedding: number[],
+    options: {
+      limit?: number;
+      minSimilarity?: number;
+      scope?: string;
+      project?: string;
+    } = {},
+  ): Array<{ note: SentinelNote; similarity: number }> {
+    if (!queryEmbedding || queryEmbedding.length === 0) return [];
+    const limit = options.limit ?? 20;
+    const minSim = options.minSimilarity ?? 0.70;
+    const project = options.project || this.currentProject;
+
+    let sql = `
+      SELECT n.*, e.embedding_json FROM note_embeddings e
+      JOIN notes n ON n.id = e.note_id
+      WHERE n.deleted_at IS NULL
+    `;
+    const params: any[] = [];
+
+    if (options.scope === "global") {
+      sql += " AND n.scope = 'global'";
+    } else {
+      sql += " AND (n.project = ? OR n.scope = 'global')";
+      params.push(project);
+    }
+
+    const rows = this.db.prepare(sql).all(...params) as any[];
+    const scored: Array<{ note: SentinelNote; similarity: number }> = [];
+
+    for (const r of rows) {
+      if (!r.embedding_json) continue;
+      try {
+        const vec = JSON.parse(r.embedding_json);
+        const sim = cosineSimilarity(queryEmbedding, vec);
+        if (sim >= minSim) {
+          scored.push({
+            note: this.mapNoteRow(r),
+            similarity: sim,
+          });
+        }
+      } catch {
+        /* ignore parsing errors */
+      }
+    }
+
+    scored.sort((a, b) => b.similarity - a.similarity);
+    return scored.slice(0, limit);
   }
 
   private mapEntityRow(r: any): SentinelEntity {

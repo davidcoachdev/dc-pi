@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
-import { performPreFlightRecall } from "./core/dc-sentinel-recall.ts";
+import { performPreFlightRecall, performHybridRecall } from "./core/dc-sentinel-recall.ts";
 import { SentinelRecorder, globalSentinelRecorder } from "./core/dc-sentinel-recorder.ts";
 import { readSentinelPrefs, writeSentinelPrefs } from "./core/dc-sentinel-prefs.ts";
 import { openSentinelViewer } from "./views/dc-sentinel-modal.ts";
@@ -133,7 +133,7 @@ export default function dcSentinelExtension(
 
     if (enableRecall && promptText.trim().length > 3) {
       try {
-        const recall = performPreFlightRecall(promptText, { cwd: root });
+        const recall = await performHybridRecall(promptText, { cwd: root });
         if (recall.formattedBlock && event.systemPromptOptions) {
           appendRecallToPromptOptions(event.systemPromptOptions, recall.formattedBlock);
           recalledTitles = recall.items.map((i) => sanitizeMemoryDefense(i.title).text);
