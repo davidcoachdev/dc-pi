@@ -2,8 +2,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { classifyShellCommand, classifyNativeToolScan, classifyPtcCode, GUARDED_TOOLS } from "./dc-scan-guard.ts";
 import { globalAntiLoopGuard } from "./dc-anti-loop-guard.ts";
 import { dcConflictGuard } from "../dc-agents/daemon/dc-conflict-guard.ts";
+import { evaluateSkillContentOrCommand } from "./dc-skill-guard.ts";
 export * from "./dc-spill-guard.ts";
 export * from "./dc-anti-loop-guard.ts";
+export * from "./dc-skill-guard.ts";
 
 interface PiToolCallEvent {
   toolName?: string;
@@ -30,6 +32,12 @@ export function handleToolCall(event: PiToolCallEvent): PiToolCallResult | undef
       if (decision.block && decision.reason) {
         return { block: true, reason: decision.reason };
       }
+      if (typeof command === "string") {
+        const skillDecision = evaluateSkillContentOrCommand(event.toolName, undefined, command);
+        if (skillDecision.block && skillDecision.reason) {
+          return { block: true, reason: skillDecision.reason };
+        }
+      }
     }
 
     // 2. Verificación para herramientas nativas de lectura y búsqueda (read, grep, find)
@@ -46,6 +54,12 @@ export function handleToolCall(event: PiToolCallEvent): PiToolCallResult | undef
       const decision = classifyPtcCode(rawInput?.code, cwd);
       if (decision.block && decision.reason) {
         return { block: true, reason: decision.reason };
+      }
+      if (typeof rawInput?.code === "string") {
+        const skillDecision = evaluateSkillContentOrCommand(event.toolName, undefined, rawInput.code);
+        if (skillDecision.block && skillDecision.reason) {
+          return { block: true, reason: skillDecision.reason };
+        }
       }
     }
 
@@ -64,6 +78,14 @@ export function handleToolCall(event: PiToolCallEvent): PiToolCallResult | undef
             block: true,
             reason: `dc-conflict-guard: el archivo '${targetPath}' está reservado temporalmente por el subagente en background del ${conflict.taskTitle} (${conflict.taskId}). Espera a que finalice o libéralo antes de editarlo.`,
           };
+        }
+
+        const payload = (rawInput?.content || rawInput?.newText || (Array.isArray(rawInput?.edits) ? JSON.stringify(rawInput.edits) : undefined)) as string | undefined;
+        if (typeof payload === "string") {
+          const skillDecision = evaluateSkillContentOrCommand(event.toolName, targetPath, payload);
+          if (skillDecision.block && skillDecision.reason) {
+            return { block: true, reason: skillDecision.reason };
+          }
         }
       }
     }

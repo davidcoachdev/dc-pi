@@ -23,7 +23,7 @@ export class DcHttpTimeoutError extends DcHttpError {
   }
 }
 
-export interface FetchJsonOptions {
+export interface FetchHttpOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
   headers?: Record<string, string>;
   body?: unknown;
@@ -46,6 +46,9 @@ export interface FetchJsonOptions {
   /** Maximum redirect hops to follow manually (default: 5). */
   maxRedirects?: number;
 }
+
+export type FetchJsonOptions = FetchHttpOptions;
+export type FetchTextOptions = FetchHttpOptions;
 
 /** Sanitize URLs to prevent logging bearer tokens or query credentials in error traces. */
 export function sanitizeUrl(urlStr: string): string {
@@ -169,13 +172,14 @@ async function readResponseTextBounded(
 }
 
 /**
- * Robust JSON fetch client with timeout, combined abort signals,
- * payload size limit and secret redaction.
+ * Internal robust fetch worker executing bounded network requests with SSRF guards,
+ * DNS rebinding protection, and manual redirect hop inspection.
  */
-export async function fetchJson<T = unknown>(
+async function fetchInternal(
   url: string,
-  options: FetchJsonOptions = {},
-): Promise<T> {
+  options: FetchHttpOptions,
+  defaultAccept: string,
+): Promise<{ text: string; response: Response; safeUrl: string }> {
   const {
     method = "GET",
     headers = {},
@@ -187,9 +191,11 @@ export async function fetchJson<T = unknown>(
   } = options;
 
   const enforceSsrfProtection =
-    options.allowPrivateNetwork === true
-      ? false
-      : (options.enforceSsrfProtection ?? (!options.validateUrl && !isTrustedInternalBridgeEndpoint(url)));
+    options.enforceSsrfProtection !== undefined
+      ? options.enforceSsrfProtection
+      : (options.allowPrivateNetwork === true
+          ? false
+          : (!options.validateUrl && !isTrustedInternalBridgeEndpoint(url)));
 
   const safeUrl = sanitizeUrl(url);
 
@@ -224,7 +230,7 @@ export async function fetchJson<T = unknown>(
         : (body as string | undefined);
 
     const reqHeaders: Record<string, string> = {
-      Accept: "application/json",
+      Accept: defaultAccept,
       ...headers,
     };
     if (serializedBody && !reqHeaders["Content-Type"]) {
@@ -256,7 +262,9 @@ export async function fetchJson<T = unknown>(
         }
         const nextUrl = new URL(location, currentUrl).toString();
         const enforceRedirectSsrf =
-          options.allowPrivateNetwork === true ? false : (options.enforceSsrfProtection ?? true);
+          options.enforceSsrfProtection !== undefined
+            ? options.enforceSsrfProtection
+            : (options.allowPrivateNetwork === true ? false : true);
         await validateTargetUrl(
           nextUrl,
           sanitizeUrl(nextUrl),
@@ -288,12 +296,7 @@ export async function fetchJson<T = unknown>(
     }
 
     const text = await readResponseTextBounded(response, maxSizeBytes, safeUrl);
-
-    if (!text.trim()) {
-      return {} as T;
-    }
-
-    return JSON.parse(text) as T;
+    return { text, response, safeUrl };
   } catch (err: unknown) {
     if (timedOut) {
       throw new DcHttpTimeoutError(timeoutMs, safeUrl);
@@ -309,4 +312,31 @@ export async function fetchJson<T = unknown>(
       externalSignal.removeEventListener("abort", onExternalAbort);
     }
   }
+}
+
+/**
+ * Robust JSON fetch client with timeout, combined abort signals,
+ * payload size limit, manual redirect inspection and anti-SSRF guard.
+ */
+export async function fetchJson<T = unknown>(
+  url: string,
+  options: FetchJsonOptions = {},
+): Promise<T> {
+  const { text } = await fetchInternal(url, options, "application/json");
+  if (!text.trim()) {
+    return {} as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+/**
+ * Robust plain text/HTML fetch client with timeout, combined abort signals,
+ * payload size limit, manual redirect inspection and anti-SSRF guard.
+ */
+export async function fetchText(
+  url: string,
+  options: FetchTextOptions = {},
+): Promise<string> {
+  const { text } = await fetchInternal(url, options, "text/plain, text/html, */*");
+  return text;
 }
