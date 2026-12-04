@@ -339,6 +339,32 @@ export default function dcSentinelExtension(
         return;
       }
 
+      if (action === "prompts" || action === "prompt") {
+        if (!query) {
+          dcNotifier.notify(ctx, "Uso: /dc-sentinel prompts <término>");
+          return;
+        }
+
+        const root = ctx.cwd || process.cwd();
+        const db = getOrInitDb(root);
+        if (!db || !(db instanceof SentinelDatabase)) {
+          dcNotifier.notify(ctx, "DC Sentinel: Base de datos no disponible.", "error");
+          return;
+        }
+
+        const frames = db.searchHistoricalPrompts(query, { limit: 10, projectPath: root });
+        if (frames.length === 0) {
+          dcNotifier.notify(ctx, `DC Sentinel: No se encontraron prompts para: "${query}"`);
+          return;
+        }
+
+        const list = frames
+          .map((f, i) => `[${i + 1}] (${f.createdAt?.slice(0, 19) || "fecha desc"}) ${f.content.slice(0, 120)}...`)
+          .join("\n");
+        dcNotifier.notify(ctx, `⛩️ DC Sentinel - Prompts Históricos (${frames.length}):\n${list}`);
+        return;
+      }
+
       if ((action === "live" || action === "monitor" || action === "worktrees") && ctx.hasUI && ctx.mode === "tui") {
         await openSentinelLiveViewer(ctx);
         return;
@@ -448,5 +474,69 @@ export default function dcSentinelExtension(
     });
   } catch {
     /* fallback si el host no soporta registerShortcut */
+  }
+
+  // Herramienta Read-Only para el LLM: Consulta de memoria técnica bajo demanda
+  if (typeof pi.registerTool === "function") {
+    pi.registerTool({
+      name: "dc_sentinel_recall",
+      label: "DC Sentinel Recall",
+      description:
+        "Consulta la memoria técnica histórica de DC Sentinel (decisiones arquitectónicas, bugfixes, hallazgos empíricos y grafo de entidades del proyecto actual). Herramienta de solo lectura; la persistencia es 100% determinista y automática.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Texto, pregunta o ruta de archivo sobre la que consultar decisiones pasadas o contexto histórico.",
+          },
+          limit: {
+            type: "number",
+            description: "Cantidad máxima de notas a recuperar (por defecto 3, máximo 10).",
+          },
+        },
+        required: ["query"],
+      } as any,
+      async execute(_id, params: any, _signal, _onUpdate, ctx): Promise<any> {
+        try {
+          const queryText = (params?.query || "").trim();
+          if (!queryText) {
+            return {
+              content: [{ type: "text", text: "Error: El parámetro 'query' no puede estar vacío." }],
+              isError: true,
+            };
+          }
+
+          const root = ctx?.cwd ?? process.cwd();
+          const limit = Math.max(1, Math.min(10, Number(params?.limit) || 3));
+          const recallResult = await performHybridRecall(queryText, {
+            cwd: root,
+            limit,
+          });
+
+          if (!recallResult.items || recallResult.items.length === 0) {
+            return {
+              content: [{ type: "text", text: `No se encontraron recuerdos relevantes en Sentinel para: "${queryText}".` }],
+              details: { query: queryText, count: 0 },
+            };
+          }
+
+          const sanitizedBlock = sanitizeMemoryDefense(recallResult.formattedBlock || "").text;
+          return {
+            content: [{ type: "text", text: sanitizedBlock }],
+            details: {
+              query: queryText,
+              count: recallResult.items.length,
+              items: recallResult.items.map((i) => ({ id: i.id, title: i.title, type: i.type, score: i.score })),
+            },
+          };
+        } catch (err: any) {
+          return {
+            content: [{ type: "text", text: `Fallo al consultar memoria de Sentinel: ${err.message}` }],
+            isError: true,
+          };
+        }
+      },
+    });
   }
 }

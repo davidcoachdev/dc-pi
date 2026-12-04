@@ -318,6 +318,25 @@ export class SentinelDatabase {
         SELECT new.id, new.title, new.content, new.type, new.topic_key
         WHERE new.deleted_at IS NULL;
       END;
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS frames_user_fts USING fts5(
+        title, content,
+        tokenize='trigram',
+        content='frames',
+        content_rowid='id'
+      );
+
+      CREATE TRIGGER IF NOT EXISTS frames_user_fts_ai AFTER INSERT ON frames
+      WHEN new.actor = '[USER]' BEGIN
+        INSERT INTO frames_user_fts(rowid, title, content)
+        VALUES (new.id, new.title, new.content);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS frames_user_fts_ad AFTER DELETE ON frames
+      WHEN old.actor = '[USER]' BEGIN
+        INSERT INTO frames_user_fts(frames_user_fts, rowid, title, content)
+        VALUES ('delete', old.id, old.title, old.content);
+      END;
     `);
   }
 
@@ -387,6 +406,86 @@ export class SentinelDatabase {
     }
 
     return rows.map((r) => ({
+      id: r.id,
+      project_path: r.project_path ?? undefined,
+      frameSeq: r.frame_seq,
+      sessionId: r.session_id,
+      turnId: r.turn_id,
+      actor: r.actor as SentinelActor,
+      eventType: r.event_type,
+      title: r.title,
+      content: r.content,
+      metadata: r.metadata_json ? JSON.parse(r.metadata_json) : undefined,
+      checksum: r.checksum,
+      createdAt: r.created_at,
+    }));
+  }
+
+  searchHistoricalPrompts(
+    query: string,
+    options: {
+      limit?: number;
+      projectPath?: string;
+    } = {},
+  ): SmartFrame[] {
+    const limit = options.limit ?? 10;
+    const cleanQuery = (query || "").trim();
+    if (!cleanQuery) return [];
+
+    try {
+      let sql = `
+        SELECT f.* FROM frames_user_fts u
+        JOIN frames f ON f.id = u.rowid
+        WHERE frames_user_fts MATCH ?
+      `;
+      const params: any[] = [cleanQuery];
+
+      if (options.projectPath) {
+        sql += " AND f.project_path = ?";
+        params.push(path.resolve(options.projectPath));
+      }
+
+      sql += " ORDER BY f.created_at DESC LIMIT ?";
+      params.push(limit);
+
+      const rows = this.db.prepare(sql).all(...params) as any[];
+      if (rows.length > 0) {
+        return rows.map((r) => ({
+          id: r.id,
+          project_path: r.project_path ?? undefined,
+          frameSeq: r.frame_seq,
+          sessionId: r.session_id,
+          turnId: r.turn_id,
+          actor: r.actor as SentinelActor,
+          eventType: r.event_type,
+          title: r.title,
+          content: r.content,
+          metadata: r.metadata_json ? JSON.parse(r.metadata_json) : undefined,
+          checksum: r.checksum,
+          createdAt: r.created_at,
+        }));
+      }
+    } catch {
+      /* fallback a LIKE */
+    }
+
+    let fallbackSql = `
+      SELECT * FROM frames
+      WHERE actor = '[USER]' AND (title LIKE ? OR content LIKE ?)
+    `;
+    const like = `%${cleanQuery}%`;
+    const fallbackParams: any[] = [like, like];
+
+    if (options.projectPath) {
+      fallbackSql += " AND project_path = ?";
+      fallbackParams.push(path.resolve(options.projectPath));
+    }
+
+    fallbackSql += " ORDER BY created_at DESC LIMIT ?";
+    fallbackParams.push(limit);
+
+    const fallbackRows = this.db.prepare(fallbackSql).all(...fallbackParams) as any[];
+    return fallbackRows.map((r) => ({
       id: r.id,
       project_path: r.project_path ?? undefined,
       frameSeq: r.frame_seq,
