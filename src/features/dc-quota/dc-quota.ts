@@ -16,8 +16,81 @@ import {
 
 export const ZEN_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 export const ZEN_API_USAGE_URL = "https://opencode.ai/api/usage";
+export const MWAPI_USAGE_URL = "https://api.mwapi.dev/v1/usage";
 export const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+
+/**
+ * Lee la clave de MWAPI desde models.json si existe.
+ */
+export function readMwapiApiKey(modelsPath?: string): string | null {
+  try {
+    const filePath = modelsPath || path.join(getPiCodingAgentDir(), "models.json");
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8");
+    const data = JSON.parse(raw);
+    const key = data?.providers?.mwapi?.apiKey;
+    return typeof key === "string" && key.trim() ? key.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Consulta la cuota y saldo de MWAPI.
+ */
+export async function fetchMwapiQuota(apiKey: string): Promise<QuotaSection> {
+  const section: QuotaSection = { id: "mwapi", title: "[MWAPI]", rows: [] };
+  try {
+    const data: any = await fetchJson(MWAPI_USAGE_URL, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "User-Agent": BROWSER_UA,
+      },
+      timeoutMs: 4000,
+    });
+
+    if (data && typeof data.remaining === "number") {
+      const balance = Number(data.remaining);
+      const unit = data.unit || "USD";
+      // Representamos el balance como porcentaje visual basado en saldo > 0
+      const pctLeft = Math.max(0, Math.min(100, Math.round(Math.min(balance, 100))));
+      section.rows.push({
+        label: `Saldo (${balance.toFixed(2)} ${unit})`,
+        pctLeft,
+        resetMs: null,
+      });
+    }
+
+    if (Array.isArray(data?.model_stats)) {
+      for (const m of data.model_stats) {
+        if (!m || !m.model) continue;
+        const totalTokens = Number(m.total_tokens || 0);
+        const reqs = Number(m.requests || 0);
+        const cost = Number(m.actual_cost || 0);
+        const tokensStr = totalTokens >= 1_000_000
+          ? `${(totalTokens / 1_000_000).toFixed(1)}M`
+          : totalTokens >= 1_000
+          ? `${(totalTokens / 1_000).toFixed(0)}k`
+          : `${totalTokens}`;
+        section.rows.push({
+          label: `${m.model} (${reqs} reqs, $${cost.toFixed(2)})`,
+          pctLeft: 100,
+          resetMs: null,
+        });
+      }
+    }
+
+    if (data?.error) {
+      section.error = typeof data.error === "object" ? data.error.message : String(data.error);
+    } else if (!section.rows.length) {
+      section.error = "sin datos de uso";
+    }
+  } catch (err: any) {
+    section.error = String(err?.message ?? err).slice(0, 80);
+  }
+  return section;
+}
 
 /**
  * Lee la clave de OpenCode Go / Zen desde <PI_CODING_AGENT_DIR>/auth.json (~/.pi/agent/auth.json).
@@ -427,9 +500,9 @@ export async function fetchCliProxySections(forceRefresh = false): Promise<Quota
     .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 }
 
-/** Fetch live quotas across OpenCode Go and CLIProxy accounts. */
+/** Fetch live quotas across OpenCode Go, MWAPI, and CLIProxy accounts. */
 export async function fetchAllQuotas(forceRefresh = false): Promise<QuotaSection[]> {
-  const [zenRes, cliproxyRes] = await Promise.allSettled([
+  const [zenRes, cliproxyRes, mwapiRes] = await Promise.allSettled([
     (async () => {
       const key = readPiAuthKey();
       if (!key) {
@@ -443,6 +516,11 @@ export async function fetchAllQuotas(forceRefresh = false): Promise<QuotaSection
       return fetchZenQuota(key);
     })(),
     fetchCliProxySections(forceRefresh),
+    (async () => {
+      const key = readMwapiApiKey();
+      if (!key) return null;
+      return fetchMwapiQuota(key);
+    })(),
   ]);
 
   const sections: QuotaSection[] = [];
@@ -467,6 +545,10 @@ export async function fetchAllQuotas(forceRefresh = false): Promise<QuotaSection
       rows: [],
       error: String(zenRes.reason?.message ?? zenRes.reason).slice(0, 90),
     });
+  }
+
+  if (mwapiRes.status === "fulfilled" && mwapiRes.value) {
+    sections.push(mwapiRes.value);
   }
 
   // Ordenar: primero las que tienen cuotas válidas sin error, y luego alfabético

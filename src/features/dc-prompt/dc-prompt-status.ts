@@ -136,8 +136,9 @@ export function buildPromptStatusLine(
     // Resolver unidad de Taxi activa asignada al orquestador si modelId no incluye el prefijo explícito
     let displayModelId = modelId;
     const isZerolimitProvider = model?.provider?.toLowerCase() === "zerolimit";
-    const hasAccountPrefix = /(?:^|\/)(?:ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit)(?:\/|$)/i.test(displayModelId);
-    if (!isZerolimitProvider && !hasAccountPrefix) {
+    const isMwapiProvider = model?.provider?.toLowerCase() === "mwapi";
+    const hasAccountPrefix = /(?:^|\/)(?:ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit|mwapi)(?:\/|$)/i.test(displayModelId);
+    if (!isZerolimitProvider && !isMwapiProvider && !hasAccountPrefix) {
       try {
         const sessionId = ctx.sessionManager?.getSessionId?.();
         const fleetSummary = getFleetStatusSummary();
