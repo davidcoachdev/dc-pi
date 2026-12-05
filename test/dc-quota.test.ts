@@ -287,3 +287,67 @@ test("fetchBridgeQuota treats percentRemaining=1 as 1% when payload is quota-v1 
     globalThis.fetch = origFetch;
   }
 });
+
+test("fetchMwapiQuota muestra saldo y consumo reales sin porcentajes inventados", async () => {
+  const origFetch = globalThis.fetch;
+  const { fetchMwapiQuota } = await import("../src/features/dc-quota/dc-quota.ts");
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        remaining: 606.4849605,
+        unit: "USD",
+        model_stats: [
+          { model: "claude-sonnet-5", requests: 629, total_tokens: 97_699_743, actual_cost: 1537.4475195 },
+          { model: "claude-haiku-5-5", requests: 5, total_tokens: 64_971, actual_cost: 0.155859 },
+          { model: "claude-tiny", requests: 1, total_tokens: 61, actual_cost: 0.001827 },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+
+  try {
+    const section = await fetchMwapiQuota("sk-test-not-real");
+    assert.equal(section.id, "mwapi");
+    assert.equal(section.error, undefined);
+    assert.deepEqual(
+      section.rows.map((r) => r.label),
+      [
+        "Saldo (606.48 USD)",
+        "claude-sonnet-5 (629 reqs, 97.7M tokens, $1537.45)",
+        "claude-haiku-5-5 (5 reqs, 65k tokens, $0.16)",
+        "claude-tiny (1 reqs, 61 tokens, $0.00)",
+      ],
+    );
+    for (const r of section.rows) {
+      assert.equal(r.noPercent, true, `${r.label} no debe llevar porcentaje inventado`);
+      assert.equal(r.resetMs, null);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("DcQuotaPanel muestra filas sin porcentaje sin barra y conserva las barras de las demás", () => {
+  const sections: QuotaSection[] = [
+    {
+      id: "mwapi",
+      title: "[MWAPI]",
+      rows: [
+        { label: "Saldo (606.48 USD)", pctLeft: 0, noPercent: true, resetMs: null },
+        { label: "Weekly", pctLeft: 40, resetMs: null },
+      ],
+    },
+  ];
+  const panel = new DcQuotaPanel({ theme: dummyTheme, sections, requestRender: () => {} });
+  const lines = panel.render(100);
+
+  const balanceIdx = lines.findIndex((l) => l.includes("Saldo (606.48 USD)"));
+  assert.ok(balanceIdx >= 0, "la etiqueta del saldo debe mostrarse");
+  const balanceValues = lines[balanceIdx + 1] ?? "";
+  assert.ok(!balanceValues.includes("% left"), "la fila sin porcentaje no debe mostrar % left");
+  assert.ok(!balanceValues.includes("█") && !balanceValues.includes("░"), "la fila sin porcentaje no debe mostrar barra");
+
+  const weeklyIdx = lines.findIndex((l) => l.includes("Weekly"));
+  assert.ok(weeklyIdx >= 0);
+  assert.ok((lines[weeklyIdx + 1] ?? "").includes("40% left"), "las filas con porcentaje siguen mostrando su barra");
+});

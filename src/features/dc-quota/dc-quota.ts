@@ -53,11 +53,11 @@ export async function fetchMwapiQuota(apiKey: string): Promise<QuotaSection> {
     if (data && typeof data.remaining === "number") {
       const balance = Number(data.remaining);
       const unit = data.unit || "USD";
-      // Representamos el balance como porcentaje visual basado en saldo > 0
-      const pctLeft = Math.max(0, Math.min(100, Math.round(Math.min(balance, 100))));
+      // MWAPI es un saldo de billetera sin tope: no existe un porcentaje real.
       section.rows.push({
         label: `Saldo (${balance.toFixed(2)} ${unit})`,
-        pctLeft,
+        pctLeft: 0,
+        noPercent: true,
         resetMs: null,
       });
     }
@@ -74,8 +74,9 @@ export async function fetchMwapiQuota(apiKey: string): Promise<QuotaSection> {
           ? `${(totalTokens / 1_000).toFixed(0)}k`
           : `${totalTokens}`;
         section.rows.push({
-          label: `${m.model} (${reqs} reqs, $${cost.toFixed(2)})`,
-          pctLeft: 100,
+          label: `${m.model} (${reqs} reqs, ${tokensStr} tokens, $${cost.toFixed(2)})`,
+          pctLeft: 0,
+          noPercent: true,
           resetMs: null,
         });
       }

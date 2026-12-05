@@ -1,6 +1,8 @@
 export interface QuotaRow {
   label: string;
   pctLeft: number;
+  /** true = la fuente no expone un porcentaje real (p. ej. saldo de billetera); el panel no dibuja barra. */
+  noPercent?: boolean;
   resetMs: number | null;
 }
 
