@@ -621,3 +621,48 @@ test("dc-taxi-vip: nvidia es cuenta VIP, se extrae del modelId y los subagentes 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("dc-taxi-vip: deepseek es cuenta VIP, se extrae del modelId y los subagentes no pueden arrendarla", () => {
+  assert.equal(isVipAccount("deepseek"), true);
+  assert.equal(isVipAccount("DEEPSEEK"), true);
+  assert.equal(extractAccountFromModelId("deepseek/deepseek-flash"), "deepseek");
+  assert.equal(extractAccountFromModelId("deepseek/deepseek-v4-pro"), "deepseek");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-taxi-deepseek-test-"));
+  const fleetPath = path.join(tmpDir, "dc-taxis.json");
+  const accounts = ["ac-01", "deepseek"];
+  try {
+    saveFleetState(
+      {
+        fleet: {
+          "ac-01": {
+            account: "ac-01",
+            status: "ocupado" as const,
+            tier: "standard" as const,
+            passenger: {
+              type: "subagent" as const,
+              sessionId: "other-sess",
+              pid: process.pid,
+              startedAt: Date.now(),
+              heartbeatAt: Date.now(),
+            },
+          },
+          deepseek: { account: "deepseek", status: "libre" as const, tier: "vip" as const, passenger: null },
+        },
+        lastUpdated: Date.now(),
+      },
+      fleetPath,
+    );
+
+    const leasedAuto = leaseTaxi({ type: "subagent", sessionId: "sub-ds-1", pid: process.pid }, undefined, fleetPath, undefined, accounts);
+    assert.equal(leasedAuto, null, "Flota estándar agotada: subagente NO debe recibir deepseek");
+
+    const leasedPreferred = leaseTaxi({ type: "subagent", sessionId: "sub-ds-2", pid: process.pid }, "deepseek", fleetPath, undefined, accounts);
+    assert.equal(leasedPreferred, null, "Subagente pidiendo preferredAccount='deepseek' debe ser rechazado");
+
+    const loaded = loadFleetState(fleetPath, accounts).fleet;
+    assert.equal(loaded.deepseek?.status, "libre");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

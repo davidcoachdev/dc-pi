@@ -30,6 +30,7 @@ export const RECOMMENDED_CONTEXT_CAPS: Record<string, number> = {
   openai: 272_000,
   claude: 200_000,
   nvidia: 256_000,
+  deepseek: 256_000,
   default: 128_000,
 };
 
@@ -64,6 +65,11 @@ export function resolveRecommendedContextWindow(modelId: string, reportedContext
     prov.includes("nvidia")
   ) {
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.nvidia;
+  } else if (
+    id.includes("deepseek") ||
+    prov.includes("deepseek")
+  ) {
+    recommendedCap = RECOMMENDED_CONTEXT_CAPS.deepseek;
   }
 
   if (typeof reportedContext === "number" && Number.isFinite(reportedContext) && reportedContext > 0) {
