@@ -346,19 +346,24 @@ export class DcQuotaPanel implements Component {
           const line1Raw = ` ${bullet} ${t.fg(labelColor, r.label)}`;
           const line1Padded = pad(line1Raw, rightW);
 
-          const pctLeft = Math.max(0, Math.min(100, Math.round(r.pctLeft * 10) / 10));
-          const pctUsed = Math.max(0, Math.min(100, Math.round((100 - r.pctLeft) * 10) / 10));
-          const pctLeftStr = `${Number.isInteger(pctLeft) ? pctLeft : pctLeft.toFixed(1)}% left`;
           const resetTime = humanizeReset(r.resetMs);
           const resetVal = resetTime ? t.fg("text", resetTime) : t.fg("dim", "—");
-
-          const lvlColor = quotaLevelColor(pctLeft);
-          const filled = Math.max(0, Math.min(barW, Math.round((pctLeft / 100) * barW)));
-          const bar = t.fg(lvlColor, "█".repeat(filled)) + t.fg("dim", "░".repeat(Math.max(0, barW - filled)));
-
           const sep = t.fg("dim", " │ ");
-          const usedPart = rightW >= 42 ? `${sep}${t.fg("dim", `${Number.isInteger(pctUsed) ? pctUsed : pctUsed.toFixed(1)}% used`)}` : "";
-          const valuesLine = `   ${bar}  ${t.fg(lvlColor, pctLeftStr)}${usedPart}${sep}${t.fg("dim", "reset ")}${resetVal}`;
+
+          let valuesLine: string;
+          if (r.noPercent) {
+            // Sin porcentaje real: no se dibuja barra ni % inventado.
+            valuesLine = `   ${t.fg("dim", "sin límite porcentual")}${sep}${t.fg("dim", "reset ")}${resetVal}`;
+          } else {
+            const pctLeft = Math.max(0, Math.min(100, Math.round(r.pctLeft * 10) / 10));
+            const pctUsed = Math.max(0, Math.min(100, Math.round((100 - r.pctLeft) * 10) / 10));
+            const pctLeftStr = `${Number.isInteger(pctLeft) ? pctLeft : pctLeft.toFixed(1)}% left`;
+            const lvlColor = quotaLevelColor(pctLeft);
+            const filled = Math.max(0, Math.min(barW, Math.round((pctLeft / 100) * barW)));
+            const bar = t.fg(lvlColor, "█".repeat(filled)) + t.fg("dim", "░".repeat(Math.max(0, barW - filled)));
+            const usedPart = rightW >= 42 ? `${sep}${t.fg("dim", `${Number.isInteger(pctUsed) ? pctUsed : pctUsed.toFixed(1)}% used`)}` : "";
+            valuesLine = `   ${bar}  ${t.fg(lvlColor, pctLeftStr)}${usedPart}${sep}${t.fg("dim", "reset ")}${resetVal}`;
+          }
           const line2Padded = pad(valuesLine, rightW);
 
           if (isFocused) {

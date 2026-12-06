@@ -2984,29 +2984,29 @@ test("MÓDULO C: sweepBackgroundPlansOnce evaluates and executes taxi handover t
   const tasksDir = path.join(tempDir, "tasks");
   fs.mkdirSync(tasksDir, { recursive: true });
 
-  const customAccounts = ["ac01", "ac02"];
+  const customAccounts = ["ac-10", "ac-11"];
   const fleetState = createInitialFleetState(customAccounts);
 
   const testTaskId = `task-sweep-ho-${Date.now()}`;
-  fleetState.fleet["ac01"].status = "ocupado";
-  fleetState.fleet["ac01"].passenger = {
+  fleetState.fleet["ac-10"].status = "ocupado";
+  fleetState.fleet["ac-10"].passenger = {
     type: "ephemeral_subagent",
     sessionId: "sess-sweep-ho",
     pid: process.pid,
-    model: "cpam/ac01/gemini-3.8-flash-tiered",
+    model: "cpam/ac-10/gemini-3.8-flash-tiered",
     agentName: "dc-sub-sweep-ho",
     taskId: testTaskId,
     startedAt: Date.now() - 60_000,
     heartbeatAt: Date.now() - 60_000,
   };
-  fleetState.fleet["ac02"].status = "libre";
+  fleetState.fleet["ac-11"].status = "libre";
   saveFleetState(fleetState, fleetPath);
 
   const agentFilePath = path.join(tempDir, "dc-sub-sweep-ho.md");
   fs.writeFileSync(agentFilePath, [
     "---",
     "name: dc-sub-sweep-ho",
-    "model: cpam/ac01/gemini-3.8-flash-tiered",
+    "model: cpam/ac-10/gemini-3.8-flash-tiered",
     "---",
     "# System Prompt",
     "Tarea continua."
@@ -3027,8 +3027,8 @@ test("MÓDULO C: sweepBackgroundPlansOnce evaluates and executes taxi handover t
     ephemeralId: "swho01",
     agentName: "dc-sub-sweep-ho",
     agentFilePath,
-    leasedAccount: "ac01",
-    fullModelRef: "cpam/ac01/gemini-3.8-flash-tiered",
+    leasedAccount: "ac-10",
+    fullModelRef: "cpam/ac-10/gemini-3.8-flash-tiered",
     effectiveEffort: "high" as const,
     tools: ["read"],
     mode: "background" as const,
@@ -3049,16 +3049,16 @@ test("MÓDULO C: sweepBackgroundPlansOnce evaluates and executes taxi handover t
     // 1. La tarea sigue en activeBackgroundPlans con su arriendo original en ac01 preservado
     const trackedItem = activeBackgroundPlans.get(mockPlan.ephemeralId);
     assert.ok(trackedItem, "La tarea debe seguir activa en background");
-    assert.equal(trackedItem.plan.leasedAccount, "ac01", "El arriendo debe preservarse en ac01 (sin relevo ficticio)");
+    assert.equal(trackedItem.plan.leasedAccount, "ac-10", "El arriendo debe preservarse en ac-10 (sin relevo ficticio)");
     assert.equal(trackedItem.handoverPacket, undefined, "No debe registrar handoverPacket ficticio");
 
-    // 2. Estado de la flota: ac01 sigue ocupado, ac02 sigue libre
+    // 2. Estado de la flota: ac-10 sigue ocupado, ac-11 sigue libre
     const stateAfter = loadFleetState(fleetPath, customAccounts);
-    assert.equal(stateAfter.fleet["ac01"].status, "ocupado", "ac01 debe seguir ocupado por el worker original");
-    assert.equal(stateAfter.fleet["ac02"].status, "libre", "ac02 debe permanecer libre");
+    assert.equal(stateAfter.fleet["ac-10"].status, "ocupado", "ac-10 debe seguir ocupado por el worker original");
+    assert.equal(stateAfter.fleet["ac-11"].status, "libre", "ac-11 debe permanecer libre");
 
-    // 2b. Los tokens del subagente en background deben haberse sincronizado en el taxímetro del taxi ac01
-    assert.equal(stateAfter.fleet["ac01"].passenger?.tokens, 124_500, "El taxi ac01 debe registrar los tokens en el taxímetro");
+    // 2b. Los tokens del subagente en background deben haberse sincronizado en el taxímetro del taxi ac-10
+    assert.equal(stateAfter.fleet["ac-10"].passenger?.tokens, 124_500, "El taxi ac-10 debe registrar los tokens en el taxímetro");
 
     // 3. Log TAXI_HANDOVER_BACKGROUND_UNSUPPORTED registrado verazmente
     const logs = readRecentTaxiLogs(15);

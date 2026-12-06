@@ -526,3 +526,98 @@ test("dc-taxi-vip: discoverVipAccounts retorna solo VIPs configuradas sin inyect
   }
 });
 
+
+test("dc-taxi-vip: mwapi es VIP, se extrae del modelId y ningún subagente puede arrendarla", () => {
+  assert.equal(isVipAccount("mwapi"), true);
+  assert.equal(isVipAccount("MWAPI"), true);
+  assert.equal(extractAccountFromModelId("mwapi/claude-sonnet-5"), "mwapi");
+
+  // Comportamiento previo intacto
+  assert.equal(isVipAccount("zerolimit"), true);
+  assert.equal(isVipAccount("cc1"), true);
+  assert.equal(isVipAccount("uc01"), true);
+  assert.equal(isVipAccount("ac-01"), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-taxi-mwapi-test-"));
+  const fleetPath = path.join(tmpDir, "dc-taxis.json");
+  const accounts = ["ac-01", "mwapi"];
+  try {
+    saveFleetState(
+      {
+        fleet: {
+          "ac-01": {
+            account: "ac-01",
+            status: "ocupado" as const,
+            tier: "standard" as const,
+            passenger: {
+              type: "subagent" as const,
+              sessionId: "other-sess",
+              pid: process.pid,
+              startedAt: Date.now(),
+              heartbeatAt: Date.now(),
+            },
+          },
+          mwapi: { account: "mwapi", status: "libre" as const, tier: "vip" as const, passenger: null },
+        },
+        lastUpdated: Date.now(),
+      },
+      fleetPath,
+    );
+
+    const leasedAuto = leaseTaxi({ type: "subagent", sessionId: "sub-mw-1", pid: process.pid }, undefined, fleetPath, undefined, accounts);
+    assert.equal(leasedAuto, null, "Flota estándar agotada: el subagente NO debe recibir mwapi");
+
+    const leasedPreferred = leaseTaxi({ type: "subagent", sessionId: "sub-mw-2", pid: process.pid }, "mwapi", fleetPath, undefined, accounts);
+    assert.equal(leasedPreferred, null, "Subagente pidiendo preferredAccount='mwapi' debe ser rechazado");
+
+    assert.equal(loadFleetState(fleetPath, accounts).fleet.mwapi?.status, "libre");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("dc-taxi-vip: nvidia es cuenta VIP, se extrae del modelId y los subagentes no pueden arrendarla", () => {
+  assert.equal(isVipAccount("nvidia"), true);
+  assert.equal(isVipAccount("NVIDIA"), true);
+  assert.equal(isVipAccount("nvia"), false);
+  assert.equal(extractAccountFromModelId("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"), "nvidia");
+  assert.equal(extractAccountFromModelId("nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"), "nvidia");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-taxi-nvidia-test-"));
+  const fleetPath = path.join(tmpDir, "dc-taxis.json");
+  const accounts = ["ac-01", "nvidia"];
+  try {
+    saveFleetState(
+      {
+        fleet: {
+          "ac-01": {
+            account: "ac-01",
+            status: "ocupado" as const,
+            tier: "standard" as const,
+            passenger: {
+              type: "subagent" as const,
+              sessionId: "other-sess",
+              pid: process.pid,
+              startedAt: Date.now(),
+              heartbeatAt: Date.now(),
+            },
+          },
+          nvidia: { account: "nvidia", status: "libre" as const, tier: "vip" as const, passenger: null },
+        },
+        lastUpdated: Date.now(),
+      },
+      fleetPath,
+    );
+
+    const leasedAuto = leaseTaxi({ type: "subagent", sessionId: "sub-nv-1", pid: process.pid }, undefined, fleetPath, undefined, accounts);
+    assert.equal(leasedAuto, null, "Flota estándar agotada: subagente NO debe recibir nvidia");
+
+    const leasedPreferredNvidia = leaseTaxi({ type: "subagent", sessionId: "sub-nv-3", pid: process.pid }, "nvidia", fleetPath, undefined, accounts);
+    assert.equal(leasedPreferredNvidia, null, "Subagente pidiendo preferredAccount='nvidia' debe ser rechazado");
+
+    const loaded = loadFleetState(fleetPath, accounts).fleet;
+    assert.equal(loaded.nvidia?.status, "libre");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

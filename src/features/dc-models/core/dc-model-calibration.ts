@@ -29,6 +29,7 @@ export const RECOMMENDED_CONTEXT_CAPS: Record<string, number> = {
   codex: 272_000,
   openai: 272_000,
   claude: 200_000,
+  nvidia: 256_000,
   default: 128_000,
 };
 
@@ -57,6 +58,12 @@ export function resolveRecommendedContextWindow(modelId: string, reportedContext
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.gpt;
   } else if (id.includes("claude")) {
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.claude;
+  } else if (
+    id.includes("nemotron") ||
+    id.includes("nvidia") ||
+    prov.includes("nvidia")
+  ) {
+    recommendedCap = RECOMMENDED_CONTEXT_CAPS.nvidia;
   }
 
   if (typeof reportedContext === "number" && Number.isFinite(reportedContext) && reportedContext > 0) {
