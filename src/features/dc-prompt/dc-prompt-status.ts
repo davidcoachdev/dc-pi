@@ -138,8 +138,9 @@ export function buildPromptStatusLine(
     const isZerolimitProvider = model?.provider?.toLowerCase() === "zerolimit";
     const isMwapiProvider = model?.provider?.toLowerCase() === "mwapi";
     const isNvidiaProvider = model?.provider?.toLowerCase() === "nvidia";
-    const hasAccountPrefix = /(?:^|\/)(?:ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit|mwapi|nvidia)(?:\/|$)/i.test(displayModelId);
-    if (!isZerolimitProvider && !isMwapiProvider && !isNvidiaProvider && !hasAccountPrefix) {
+    const isDeepseekProvider = model?.provider?.toLowerCase() === "deepseek";
+    const hasAccountPrefix = /(?:^|\/)(?:ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit|mwapi|nvidia|deepseek)(?:\/|$)/i.test(displayModelId);
+    if (!isZerolimitProvider && !isMwapiProvider && !isNvidiaProvider && !isDeepseekProvider && !hasAccountPrefix) {
       try {
         const sessionId = ctx.sessionManager?.getSessionId?.();
         const fleetSummary = getFleetStatusSummary();

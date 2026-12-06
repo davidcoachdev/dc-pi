@@ -151,7 +151,7 @@ function handleProcessExit(): void {
 
 export function extractAccountFromModelId(modelId?: string): string | undefined {
   if (!modelId) return undefined;
-  const match = modelId.match(/(?:^|\/|\b)(ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit|mwapi|nvidia)(?:\/|\b|$)/i);
+  const match = modelId.match(/(?:^|\/|\b)(ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit|mwapi|nvidia|deepseek)(?:\/|\b|$)/i);
   if (match) return match[1].toLowerCase();
   for (const part of modelId.split("/")) {
     const lower = part.trim().toLowerCase();
