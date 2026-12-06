@@ -576,18 +576,16 @@ test("dc-taxi-vip: mwapi es VIP, se extrae del modelId y ningún subagente puede
   }
 });
 
-test("dc-taxi-vip: nvia y nvidia son cuentas VIP, se extraen del modelId y los subagentes no pueden arrendarlas", () => {
-  assert.equal(isVipAccount("nvia"), true);
-  assert.equal(isVipAccount("NVIA"), true);
+test("dc-taxi-vip: nvidia es cuenta VIP, se extrae del modelId y los subagentes no pueden arrendarla", () => {
   assert.equal(isVipAccount("nvidia"), true);
   assert.equal(isVipAccount("NVIDIA"), true);
-  assert.equal(extractAccountFromModelId("nvia/nemotron-3-nano-omni-30b-a3b-reasoning"), "nvia");
+  assert.equal(isVipAccount("nvia"), false);
   assert.equal(extractAccountFromModelId("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"), "nvidia");
   assert.equal(extractAccountFromModelId("nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"), "nvidia");
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-taxi-nvia-test-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-taxi-nvidia-test-"));
   const fleetPath = path.join(tmpDir, "dc-taxis.json");
-  const accounts = ["ac-01", "nvia", "nvidia"];
+  const accounts = ["ac-01", "nvidia"];
   try {
     saveFleetState(
       {
@@ -604,7 +602,6 @@ test("dc-taxi-vip: nvia y nvidia son cuentas VIP, se extraen del modelId y los s
               heartbeatAt: Date.now(),
             },
           },
-          nvia: { account: "nvia", status: "libre" as const, tier: "vip" as const, passenger: null },
           nvidia: { account: "nvidia", status: "libre" as const, tier: "vip" as const, passenger: null },
         },
         lastUpdated: Date.now(),
@@ -613,16 +610,12 @@ test("dc-taxi-vip: nvia y nvidia son cuentas VIP, se extraen del modelId y los s
     );
 
     const leasedAuto = leaseTaxi({ type: "subagent", sessionId: "sub-nv-1", pid: process.pid }, undefined, fleetPath, undefined, accounts);
-    assert.equal(leasedAuto, null, "Flota estándar agotada: subagente NO debe recibir nvia ni nvidia");
-
-    const leasedPreferredNvia = leaseTaxi({ type: "subagent", sessionId: "sub-nv-2", pid: process.pid }, "nvia", fleetPath, undefined, accounts);
-    assert.equal(leasedPreferredNvia, null, "Subagente pidiendo preferredAccount='nvia' debe ser rechazado");
+    assert.equal(leasedAuto, null, "Flota estándar agotada: subagente NO debe recibir nvidia");
 
     const leasedPreferredNvidia = leaseTaxi({ type: "subagent", sessionId: "sub-nv-3", pid: process.pid }, "nvidia", fleetPath, undefined, accounts);
     assert.equal(leasedPreferredNvidia, null, "Subagente pidiendo preferredAccount='nvidia' debe ser rechazado");
 
     const loaded = loadFleetState(fleetPath, accounts).fleet;
-    assert.equal(loaded.nvia?.status, "libre");
     assert.equal(loaded.nvidia?.status, "libre");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

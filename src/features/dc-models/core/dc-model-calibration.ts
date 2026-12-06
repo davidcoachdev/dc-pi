@@ -61,8 +61,7 @@ export function resolveRecommendedContextWindow(modelId: string, reportedContext
   } else if (
     id.includes("nemotron") ||
     id.includes("nvidia") ||
-    prov.includes("nvidia") ||
-    prov.includes("nvia")
+    prov.includes("nvidia")
   ) {
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.nvidia;
   }
