@@ -16,6 +16,7 @@ export function resolveKeybindingsPath(customPath?: string): string {
 /**
  * Asegura que Alt+F, Alt+B y Alt+Q queden libres de atajos por defecto de Pi (WSL/Windows),
  * permitiendo que Alt+F abra diff, Alt+B controle sidebar y Alt+Q cierre Pi limpiamente.
+ * Además garantiza que Alt+Shift+N esté mapeado a "app.session.new" para iniciar nuevas sesiones (/new).
  */
 export function enforceKeybindings(keybindingsFile?: string): boolean {
   try {
@@ -49,6 +50,12 @@ export function enforceKeybindings(keybindingsFile?: string): boolean {
       (Array.isArray(currentDequeue) && currentDequeue.includes("alt+q")) ||
       currentDequeue === "alt+q";
 
+    const currentNewSession = cfg["app.session.new"];
+    const needsUpdateNewSession =
+      !currentNewSession ||
+      (Array.isArray(currentNewSession) && !currentNewSession.includes("alt+shift+n")) ||
+      (typeof currentNewSession === "string" && currentNewSession !== "alt+shift+n");
+
     let changed = false;
     if (needsUpdateRight) {
       cfg["tui.editor.cursorWordRight"] = ["alt+right", "ctrl+right"];
@@ -60,6 +67,10 @@ export function enforceKeybindings(keybindingsFile?: string): boolean {
     }
     if (needsUpdateDequeue) {
       cfg["app.message.dequeue"] = "alt+up";
+      changed = true;
+    }
+    if (needsUpdateNewSession) {
+      cfg["app.session.new"] = "alt+shift+n";
       changed = true;
     }
 
