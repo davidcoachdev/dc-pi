@@ -19,6 +19,7 @@ test("DcKeysPanel renders categories and shortcuts", () => {
   assert.ok(lines.length > 5);
   assert.ok(lines.some((l) => l.includes("DC Studio") && l.includes("General")));
   assert.ok(lines.some((l) => l.includes("Alt+C")));
+  assert.ok(getDefaultCategories().some((c) => c.rows.some((r) => r.key.includes("Alt+Shift+N"))));
 });
 
 test("DcKeysPanel handles tab switching via keyboard and mouse", () => {

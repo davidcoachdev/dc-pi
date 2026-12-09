@@ -49,6 +49,7 @@ export function getDefaultCategories(): ShortcutCategory[] {
         { key: "Alt+Shift+C", action: "picker de kaomojis (caritas)" },
         { key: "Alt+T", action: "visor de planes ODD y tareas (Plan)" },
         { key: "Alt+Shift+T", action: "monitor de Flota de Taxis y tokens" },
+        { key: "Alt+Shift+N", action: "iniciar nueva sesión en limpio (/new)" },
         { key: "Alt+Q", action: "cerrar y salir limpiamente de Pi (Exit)" },
         { key: "Alt+?", action: "visor de atajos de teclado (Keyboard Shortcuts)" },
         { key: "/dc-plan", action: "abrir visor interactivo de planificación ODD y tareas" },
@@ -96,7 +97,7 @@ export function getDefaultCategories(): ShortcutCategory[] {
     {
       title: "Comandos Pi",
       rows: [
-        { key: "/new", action: "Start a fresh new session" },
+        { key: "/new (Alt+Shift+N)", action: "Start a fresh new session" },
         { key: "/resume", action: "Switch to or resume a saved session" },
         { key: "/model", action: "Select or switch AI model" },
         { key: "/thinking", action: "Cycle thinking / reasoning level" },

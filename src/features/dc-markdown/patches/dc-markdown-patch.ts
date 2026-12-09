@@ -45,11 +45,20 @@ export function installMarkdownPatch(): boolean {
   ): string[] {
     if (token.type === "heading") {
       const headingLevel = token.depth;
+      const themeHeading = (text: string): string => {
+        if (typeof this.theme?.heading === "function") {
+          return this.theme.heading(text);
+        }
+        if (typeof this.theme?.fg === "function") {
+          return this.theme.fg("accent", text);
+        }
+        return text;
+      };
       let headingStyleFn: (text: string) => string;
       if (headingLevel === 1) {
-        headingStyleFn = (text: string) => this.theme.heading(this.theme.bold(this.theme.underline(text)));
+        headingStyleFn = (text: string) => themeHeading(this.theme.bold(this.theme.underline(text)));
       } else {
-        headingStyleFn = (text: string) => this.theme.heading(this.theme.bold(text));
+        headingStyleFn = (text: string) => themeHeading(this.theme.bold(text));
       }
 
       const headingStyleContext = {

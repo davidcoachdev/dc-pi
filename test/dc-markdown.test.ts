@@ -278,3 +278,22 @@ test("codeBlockCollapseState enforces LRU cap and never grows unbounded", () => 
     "Oldest collapse state entry should have been evicted by LRU cap",
   );
 });
+
+test("Markdown renderToken handles heading gracefully when theme.heading is undefined", () => {
+  const theme = {
+    fg: (_c: string, text: string) => text,
+    bg: (_c: string, text: string) => text,
+    bold: (text: string) => text,
+    underline: (text: string) => text,
+  };
+  const md = new Markdown("", 0, 0, theme as any);
+
+  const lines = (md as any).renderToken(
+    { type: "heading", depth: 1, tokens: [{ type: "text", text: "Hello Title" }] },
+    60,
+    undefined,
+    {},
+  );
+  assert.ok(lines.length >= 1);
+  assert.ok(lines[0].includes("Hello Title"));
+});
