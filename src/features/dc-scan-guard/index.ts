@@ -3,9 +3,11 @@ import { classifyShellCommand, classifyNativeToolScan, classifyPtcCode, GUARDED_
 import { globalAntiLoopGuard } from "./dc-anti-loop-guard.ts";
 import { dcConflictGuard } from "../dc-agents/daemon/dc-conflict-guard.ts";
 import { evaluateSkillContentOrCommand } from "./dc-skill-guard.ts";
+import { evaluateCommandForTyposquatting } from "./dc-typosquat-guard.ts";
 export * from "./dc-spill-guard.ts";
 export * from "./dc-anti-loop-guard.ts";
 export * from "./dc-skill-guard.ts";
+export * from "./dc-typosquat-guard.ts";
 
 interface PiToolCallEvent {
   toolName?: string;
@@ -33,6 +35,10 @@ export function handleToolCall(event: PiToolCallEvent): PiToolCallResult | undef
         return { block: true, reason: decision.reason };
       }
       if (typeof command === "string") {
+        const typoDecision = evaluateCommandForTyposquatting(command);
+        if (typoDecision.block && typoDecision.reason) {
+          return { block: true, reason: typoDecision.reason };
+        }
         const skillDecision = evaluateSkillContentOrCommand(event.toolName, undefined, command);
         if (skillDecision.block && skillDecision.reason) {
           return { block: true, reason: skillDecision.reason };
