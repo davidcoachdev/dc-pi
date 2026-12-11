@@ -23,11 +23,15 @@ test("DcSuperAgentRegistry - Agentes por defecto #86 y #99 inicializados", () =>
 
   assert.ok(agent86, "Agente 86 debe existir");
   assert.equal(agent86.role, "issue_resolver");
+  assert.equal(agent86.executionModel, "swarm_supervisor");
+  assert.deepEqual(agent86.swarmRoles, ["dc-odd-scout", "dc-odd-worker", "dc-odd-verify"]);
   assert.ok(agent86.eventTriggers.includes("issue_opened"));
   assert.ok(agent86.eventTriggers.includes("issue_comment"));
 
   assert.ok(agent99, "Agente 99 debe existir");
   assert.equal(agent99.role, "pr_inspector");
+  assert.equal(agent99.executionModel, "swarm_supervisor");
+  assert.deepEqual(agent99.swarmRoles, ["dc-lens-risk", "dc-lens-resilience", "dc-security-auditor"]);
   assert.ok(agent99.eventTriggers.includes("pull_request"));
 
   const issueAgents = registry.getAgentsForTrigger("issue_opened");

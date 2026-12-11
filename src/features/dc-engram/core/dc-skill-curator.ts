@@ -212,3 +212,87 @@ export function extractSkillCandidatesFromObservations(observations: EngramObser
     return eligibleTypes.has(obs.type.toLowerCase()) && Boolean(obs.title && obs.content);
   });
 }
+
+export interface ExecutionRecordInput {
+  name?: string;
+  task: string;
+  role?: string;
+  summary?: string;
+  stepsExecuted?: string[];
+  filesTouched?: string[];
+  checksPassed?: string[];
+}
+
+/**
+ * Extrae y sintetiza automáticamente un borrador de Skill canónica a partir
+ * de un reporte de ejecución exitosa de subagente o resolución de tarea verificada.
+ */
+export function synthesizeSkillFromExecutionRecord(record: ExecutionRecordInput): SkillDraftInput {
+  const derivedSlug = record.name
+    ? formatSkillSlug(record.name)
+    : formatSkillSlug(record.role ? `${record.role}-${record.task.slice(0, 30)}` : record.task.slice(0, 35));
+
+  const words = record.task
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .split(/\s+/)
+    .filter((w) => w.length > 3)
+    .slice(0, 4);
+
+  const triggers = Array.from(new Set([derivedSlug, ...words]));
+  if (record.role) triggers.push(record.role.toLowerCase());
+
+  const hardRules: string[] = [
+    "Mantener ejecución hermética y determinista verificando código de salida 0.",
+    "No introducir sobreingeniería ni romper contratos existentes.",
+  ];
+  if (record.filesTouched && record.filesTouched.length > 0) {
+    hardRules.push(`Restringir modificaciones a las superficies probadas: ${record.filesTouched.slice(0, 3).join(", ")}.`);
+  }
+
+  const steps = record.stepsExecuted && record.stepsExecuted.length > 0
+    ? record.stepsExecuted
+    : [
+        `Analizar requisitos y reproducir el escenario para '${record.task}'.`,
+        `Aplicar la solución o refactorización probada.`,
+        `Validar mediante pruebas de ejecución directa (${record.checksPassed?.join(", ") || "npm test"}).`,
+      ];
+
+  return {
+    name: derivedSlug,
+    description: record.summary || `Procedimiento probado con éxito para: ${record.task}.`,
+    triggers,
+    activationWhen: [
+      `Cuando se requiera resolver o implementar: ${record.task}.`,
+      `Tareas asociadas al rol de '${record.role || "desarrollo"}'.`,
+    ],
+    activationNotWhen: [
+      "Tareas genéricas que no tengan relación con este flujo probado.",
+    ],
+    hardRules,
+    decisionGates: [
+      {
+        condition: "Si las pruebas o verificaciones fallan",
+        action: "Revertir cambios inmediatamente y no continuar.",
+      },
+      {
+        condition: "Si el escenario coincide",
+        action: "Seguir los pasos secuenciales de ejecución probados.",
+      },
+    ],
+    steps,
+  };
+}
+
+/**
+ * Auto-cura y persiste una habilidad probada a partir de una ejecución exitosa si cumple
+ * con criterios de calidad y reproducibilidad (KISS & YAGNI).
+ */
+export function autoCurateSkillFromExecution(
+  record: ExecutionRecordInput,
+  skillsRootDir: string = path.join(process.cwd(), "skills"),
+  allowOverwrite = false,
+): SaveSkillResult {
+  const draft = synthesizeSkillFromExecutionRecord(record);
+  return saveCuratedSkill(draft, skillsRootDir, allowOverwrite);
+}

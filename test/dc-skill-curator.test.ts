@@ -9,6 +9,8 @@ import {
   validateSkillFrontmatter,
   saveCuratedSkill,
   extractSkillCandidatesFromObservations,
+  synthesizeSkillFromExecutionRecord,
+  autoCurateSkillFromExecution,
   type SkillDraftInput,
 } from "../src/features/dc-engram/core/dc-skill-curator.ts";
 
@@ -152,4 +154,35 @@ test("dc-skill-curator: dc_curate_skill tool registers in pi and executes proper
   assert.ok(curateTool, "dc_curate_skill should be registered in pi");
   assert.equal(typeof curateTool.execute, "function");
   assert.equal(curateTool.parameters.properties.triggers.type, "array");
+});
+
+test("dc-skill-curator: autoCurateSkillFromExecution synthesizes and saves validated skill from successful execution", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-auto-skill-"));
+  const skillsDir = path.join(tempDir, "skills");
+
+  const result = autoCurateSkillFromExecution(
+    {
+      name: "fix-sqlite-wal-concurrency",
+      task: "Optimizar concurrencia de base de datos SQLite activando modo WAL",
+      role: "db-optimizer",
+      summary: "Patrón probado de optimización para SQLite bajo lecturas concurrentes masivas.",
+      stepsExecuted: [
+        "Establecer PRAGMA journal_mode=WAL en la conexión SQLite.",
+        "Configurar busy_timeout a 5000ms para evitar bloqueos.",
+        "Verificar con la suite de pruebas concurrentes.",
+      ],
+      filesTouched: ["src/db/sqlite.ts"],
+      checksPassed: ["npm test test/sqlite-concurrency.test.ts"],
+    },
+    skillsDir,
+  );
+
+  assert.equal(result.saved, true);
+  assert.ok(fs.existsSync(result.filePath));
+
+  const savedContent = fs.readFileSync(result.filePath, "utf8");
+  assert.ok(savedContent.includes("name: fix-sqlite-wal-concurrency"));
+  assert.ok(savedContent.includes("## Activation Contract"));
+  assert.ok(savedContent.includes("## Execution Steps"));
+  assert.ok(savedContent.includes("Establecer PRAGMA journal_mode=WAL"));
 });

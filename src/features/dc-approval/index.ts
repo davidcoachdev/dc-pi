@@ -6,6 +6,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export * from "./core/dc-approval-types.ts";
 export * from "./core/dc-approval-coordinator.ts";
+export * from "./core/dc-blast-radius-guard.ts";
 export * from "./views/dc-approval-modal.ts";
 
 export default function dcApprovalExtension(_pi: ExtensionAPI): void {

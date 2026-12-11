@@ -643,11 +643,23 @@ export const DC_AGENT_ARCHETYPES: Record<DcAgentArchetype, DcArchetypeDefinition
 
 export type DcReasoningEffort = "low" | "medium" | "high" | "off";
 
+/**
+ * Delimitación declarativa de alcance y permisos Zero-Trust para subagentes efímeros.
+ * Permite confinar el acceso a rutas autorizadas, prohibir mutaciones o bloquear paths sensibles.
+ */
+export interface DcGrantedScope {
+  paths?: string[];          // Directorios o archivos permitidos (relativos a repo)
+  readOnly?: boolean;        // Si es true, restringe la ejecución a solo lectura
+  forbiddenPaths?: string[]; // Rutas expresamente bloqueadas (ej: .env*, configs críticas)
+}
+
 export interface DcEphemeralTaskOptions {
   task: string;
   role?: string;
   label?: string;
   seedContext?: string;
+  // Delimitación de alcance Zero-Trust
+  grantedScope?: DcGrantedScope;
   // Catálogo canónico (Fast-path)
   archetype?: DcAgentArchetype;
   // Motor de Legos (Bloques componibles)
@@ -669,6 +681,7 @@ export interface DcBatchSubagentItem {
   task: string;
   role?: string;
   label?: string;
+  grantedScope?: DcGrantedScope;
   archetype?: DcAgentArchetype;
   toolBricks?: DcToolBrick[];
   behaviorBricks?: DcBehaviorBrick[];
