@@ -16,7 +16,8 @@ export function resolveKeybindingsPath(customPath?: string): string {
 /**
  * Asegura que Alt+F, Alt+B y Alt+Q queden libres de atajos por defecto de Pi (WSL/Windows),
  * permitiendo que Alt+F abra diff, Alt+B controle sidebar y Alt+Q cierre Pi limpiamente.
- * Además garantiza que Alt+Shift+N esté mapeado a "app.session.new" para iniciar nuevas sesiones (/new).
+ * Además garantiza que Alt+Shift+N esté mapeado a "app.session.new" para iniciar nuevas sesiones (/new)
+ * y Alt+R esté mapeado a "app.session.resume" para reanudar o cambiar de sesión (/resume).
  */
 export function enforceKeybindings(keybindingsFile?: string): boolean {
   try {
@@ -56,6 +57,12 @@ export function enforceKeybindings(keybindingsFile?: string): boolean {
       (Array.isArray(currentNewSession) && !currentNewSession.includes("alt+shift+n")) ||
       (typeof currentNewSession === "string" && currentNewSession !== "alt+shift+n");
 
+    const currentResumeSession = cfg["app.session.resume"];
+    const needsUpdateResumeSession =
+      !currentResumeSession ||
+      (Array.isArray(currentResumeSession) && !currentResumeSession.includes("alt+r")) ||
+      (typeof currentResumeSession === "string" && currentResumeSession !== "alt+r");
+
     let changed = false;
     if (needsUpdateRight) {
       cfg["tui.editor.cursorWordRight"] = ["alt+right", "ctrl+right"];
@@ -71,6 +78,10 @@ export function enforceKeybindings(keybindingsFile?: string): boolean {
     }
     if (needsUpdateNewSession) {
       cfg["app.session.new"] = "alt+shift+n";
+      changed = true;
+    }
+    if (needsUpdateResumeSession) {
+      cfg["app.session.resume"] = "alt+r";
       changed = true;
     }
 

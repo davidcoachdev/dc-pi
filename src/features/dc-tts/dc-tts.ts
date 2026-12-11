@@ -301,7 +301,7 @@ export default function dcTtsExtension(pi: ExtensionAPI): void {
           });
           return { consume: true };
         }
-        if (matchesKey(data, "alt+r")) {
+        if (matchesKey(data, "alt+shift+r")) {
           void callTtsBridge("/nav", "POST", { direction: "replay" }).then(() => {
             paragraphCursor = 0;
             dcNotifier.notify(ctx, "DC TTS", "🔁 Repitiendo última respuesta", "info");
@@ -518,7 +518,7 @@ export default function dcTtsExtension(pi: ExtensionAPI): void {
         startSpeechWatch(ctx);
       },
     });
-    pi.registerShortcut("alt+r" as never, {
+    pi.registerShortcut("alt+shift+r" as never, {
       description: "Repetir la última respuesta con TTS",
       handler: async (ctx) => {
         await callTtsBridge("/nav", "POST", { direction: "replay" });

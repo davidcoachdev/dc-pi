@@ -19,6 +19,7 @@ test("enforceKeybindings configures cursorWordLeft and cursorWordRight without a
     assert.deepEqual(cfg1["tui.editor.cursorWordRight"], ["alt+right", "ctrl+right"]);
     assert.equal(cfg1["app.message.dequeue"], "alt+up");
     assert.equal(cfg1["app.session.new"], "alt+shift+n");
+    assert.equal(cfg1["app.session.resume"], "alt+r");
 
     // 2. Archivo ya configurado -> no hace cambios innecesarios
     const updated2 = enforceKeybindings(tmpFile);
