@@ -10,6 +10,7 @@ import {
   getTranscript,
   getVideoDetails,
   isYtDlpAvailable,
+  parseChaptersFromDescription,
   parseTimestampToSeconds,
   parseVttCues,
   resetYtDlpAvailabilityCache,
@@ -101,6 +102,39 @@ En este capítulo veremos los contratos de interfaz
   assert.equal(cues[1]!.startTime, 4.0);
   assert.equal(cues[1]!.endTime, 8.5);
   assert.equal(cues[1]!.text, "En este capítulo veremos los contratos de interfaz");
+});
+
+test("dc-youtube helpers: parseChaptersFromDescription parses timestamps in video description", () => {
+  const sampleDescription = `
+¡Bienvenidos al curso intensivo de Node.js y Arquitectura Limpia!
+
+Capítulos del video:
+00:00 - Introducción y objetivos
+02:15 Configuración del entorno y Docker
+[12:30] Creación de la base de datos PostgreSQL
+(01:10:45) - Pruebas y Despliegue en Producción
+
+Redes sociales y enlaces útiles...
+`;
+
+  const chapters = parseChaptersFromDescription(sampleDescription, 4800);
+  assert.equal(chapters.length, 4);
+
+  assert.equal(chapters[0]!.title, "Introducción y objetivos");
+  assert.equal(chapters[0]!.startTime, 0);
+  assert.equal(chapters[0]!.endTime, 135); // 02:15 = 135s
+
+  assert.equal(chapters[1]!.title, "Configuración del entorno y Docker");
+  assert.equal(chapters[1]!.startTime, 135);
+  assert.equal(chapters[1]!.endTime, 750); // 12:30 = 750s
+
+  assert.equal(chapters[2]!.title, "Creación de la base de datos PostgreSQL");
+  assert.equal(chapters[2]!.startTime, 750);
+  assert.equal(chapters[2]!.endTime, 4245); // 01:10:45 = 4245s
+
+  assert.equal(chapters[3]!.title, "Pruebas y Despliegue en Producción");
+  assert.equal(chapters[3]!.startTime, 4245);
+  assert.equal(chapters[3]!.endTime, 4800);
 });
 
 test("dcYoutubeExtension registers all 5 YouTube tools and /dc-youtube command", () => {

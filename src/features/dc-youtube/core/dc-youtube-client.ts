@@ -399,6 +399,65 @@ export function parseTimestampToSeconds(ts: string): number {
 }
 
 /**
+ * Extrae capítulos a partir de marcas de tiempo en el texto de la descripción del video.
+ * Reconoce formatos como:
+ * "00:00 Intro"
+ * "01:23 - Instalación"
+ * "[05:10] Configuración inicial"
+ * "(1:15:30) Conclusiones"
+ */
+export function parseChaptersFromDescription(
+  description: string,
+  totalDurationSeconds?: number,
+): Array<{ title: string; startTime: number; endTime?: number }> {
+  if (!description || !description.trim()) return [];
+
+  const lines = description.split("\n");
+  const extracted: Array<{ title: string; startTime: number }> = [];
+
+  const timestampRegex = /(?:^|\s)(?:\[|\()?(?:(\d{1,2}):)?(\d{2}):(\d{2})(?:\]|\))?\s*[-–—:]?\s*(.*)$/;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = line.match(timestampRegex);
+    if (!match) continue;
+
+    const hours = match[1] ? parseInt(match[1], 10) : 0;
+    const minutes = parseInt(match[2] ?? "0", 10);
+    const seconds = parseInt(match[3] ?? "0", 10);
+    const title = (match[4] ?? "").trim() || `Capítulo a las ${match[0].trim()}`;
+
+    const totalSeconds = hours * 3600 + minutes * 60 + seconds;
+    extracted.push({ title, startTime: totalSeconds });
+  }
+
+  // Ordenar por tiempo ascendente
+  extracted.sort((a, b) => a.startTime - b.startTime);
+
+  // Deduplicar timestamps repetidos
+  const unique: Array<{ title: string; startTime: number }> = [];
+  for (const item of extracted) {
+    if (unique.length === 0 || unique[unique.length - 1]!.startTime !== item.startTime) {
+      unique.push(item);
+    }
+  }
+
+  if (unique.length === 0) return [];
+
+  // Asignar endTime basado en el startTime del siguiente capítulo
+  return unique.map((item, idx) => {
+    const next = unique[idx + 1];
+    const endTime = next ? next.startTime : totalDurationSeconds;
+    return {
+      title: item.title,
+      startTime: item.startTime,
+      endTime,
+    };
+  });
+}
+
+/**
  * Parsea un archivo de subtítulos WebVTT o SRT preservando las marcas de tiempo (inicio y fin) de cada cue,
  * limpiando tags de formato y deduplicando líneas consecutivas idénticas.
  */
@@ -480,22 +539,31 @@ export async function getCourseChapters(
   if (videoDetails.chapters && videoDetails.chapters.length > 0) {
     boundaries = videoDetails.chapters;
   } else {
-    const totalSec = videoDetails.durationSeconds || (cues.length > 0 ? cues[cues.length - 1]!.endTime : 0);
-    const blockInterval = 600;
-    if (totalSec <= blockInterval) {
-      boundaries.push({ title: "Capítulo Completo", startTime: 0, endTime: totalSec });
+    // Si no hay capítulos oficiales en el reproductor, buscar en la descripción del video
+    const descChapters = parseChaptersFromDescription(
+      videoDetails.description,
+      videoDetails.durationSeconds,
+    );
+    if (descChapters.length > 0) {
+      boundaries = descChapters;
     } else {
-      let currentStart = 0;
-      let partIndex = 1;
-      while (currentStart < totalSec) {
-        const nextEnd = Math.min(currentStart + blockInterval, totalSec);
-        boundaries.push({
-          title: `Parte ${partIndex} (${formatDuration(currentStart)} - ${formatDuration(nextEnd)})`,
-          startTime: currentStart,
-          endTime: nextEnd,
-        });
-        currentStart = nextEnd;
-        partIndex++;
+      const totalSec = videoDetails.durationSeconds || (cues.length > 0 ? cues[cues.length - 1]!.endTime : 0);
+      const blockInterval = 600;
+      if (totalSec <= blockInterval) {
+        boundaries.push({ title: "Capítulo Completo", startTime: 0, endTime: totalSec });
+      } else {
+        let currentStart = 0;
+        let partIndex = 1;
+        while (currentStart < totalSec) {
+          const nextEnd = Math.min(currentStart + blockInterval, totalSec);
+          boundaries.push({
+            title: `Parte ${partIndex} (${formatDuration(currentStart)} - ${formatDuration(nextEnd)})`,
+            startTime: currentStart,
+            endTime: nextEnd,
+          });
+          currentStart = nextEnd;
+          partIndex++;
+        }
       }
     }
   }
