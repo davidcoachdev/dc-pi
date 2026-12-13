@@ -328,6 +328,19 @@ export function createInitialFleetState(accounts?: string[]): DcTaxiFleetState {
       passenger: null,
     };
   }
+
+  // Si no se pasaron cuentas explícitas (flota por defecto), registrar VIPs descubiertas
+  if (!accounts || accounts.length === 0) {
+    const vips = discoverVipAccounts();
+    for (const vip of vips) {
+      if (!fleet[vip]) {
+        fleet[vip] = { account: vip, status: "libre", passenger: null, tier: "vip" };
+      } else {
+        fleet[vip].tier = "vip";
+      }
+    }
+  }
+
   return {
     fleet,
     lastUpdated: Date.now(),
@@ -343,16 +356,18 @@ export function loadFleetState(
   defaultAccounts?: string[],
 ): DcTaxiFleetState {
   if (!fs.existsSync(fleetPath)) {
-    const discovered = defaultAccounts && defaultAccounts.length > 0 ? defaultAccounts : discoverCpamAccounts();
-    return createInitialFleetState(discovered);
+    return defaultAccounts && defaultAccounts.length > 0
+      ? createInitialFleetState(defaultAccounts)
+      : createInitialFleetState();
   }
 
   try {
     const raw = fs.readFileSync(fleetPath, "utf8");
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || !parsed.fleet || Object.keys(parsed.fleet).length === 0) {
-      const discovered = defaultAccounts && defaultAccounts.length > 0 ? defaultAccounts : discoverCpamAccounts();
-      return createInitialFleetState(discovered);
+      return defaultAccounts && defaultAccounts.length > 0
+        ? createInitialFleetState(defaultAccounts)
+        : createInitialFleetState();
     }
 
     const fleet: Record<string, DcTaxiUnit> = { ...parsed.fleet };
@@ -397,8 +412,9 @@ export function loadFleetState(
       cycleDispatched,
     };
   } catch {
-    const discovered = defaultAccounts && defaultAccounts.length > 0 ? defaultAccounts : discoverCpamAccounts();
-    return createInitialFleetState(discovered);
+    return defaultAccounts && defaultAccounts.length > 0
+      ? createInitialFleetState(defaultAccounts)
+      : createInitialFleetState();
   }
 }
 

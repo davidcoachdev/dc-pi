@@ -93,11 +93,23 @@ export function resolveSafeMaxTokens(reportedMaxTokens?: number): number {
  * Construye un mapa estricto de niveles de razonamiento (thinkingLevelMap)
  * a partir de los niveles reportados por el modelo en CLIProxyAPI (/v1/models?client_version=1).
  * Si un nivel no está soportado por el modelo, se asigna a null para evitar HTTP 400.
+ *
+ * Mapeo defensivo de "off":
+ * En CLIProxyAPI, el valor compatible para desactivar reasoning en openai-completions es "none"
+ * (enviar el literal "off" provoca error 400: 'level "off" not supported').
+ * Asignar off: "none" permite que Pi mantenga "off" en su lista de niveles soportados (no lo filtre)
+ * y que al aplicarse se envíe "none" desactivando el razonamiento sin error.
  */
-export function buildStrictThinkingLevelMap(levels: string[]): Record<string, string | null> {
+export function buildStrictThinkingLevelMap(
+  levels?: (string | { effort?: string })[],
+  options: { allowOff?: boolean; isFixedReasoning?: boolean } = {},
+): Record<string, string | null> {
+  const allowOff = options.allowOff ?? !options.isFixedReasoning;
+  const offVal = allowOff ? "none" : null;
+
   if (!levels || levels.length === 0) {
     return {
-      off: null,
+      off: offVal,
       minimal: null,
       low: "low",
       medium: "medium",
@@ -107,15 +119,20 @@ export function buildStrictThinkingLevelMap(levels: string[]): Record<string, st
     };
   }
 
-  const set = new Set(levels.map((lvl) => lvl.toLowerCase()));
+  const rawStrings = levels
+    .map((lvl) => (typeof lvl === "string" ? lvl : lvl?.effort ?? "").toLowerCase())
+    .filter(Boolean);
+
+  const set = new Set(rawStrings);
+  const hasMax = set.has("max") || set.has("ultra") || set.has("persistent");
 
   return {
-    off: null,
+    off: offVal,
     minimal: set.has("minimal") ? "minimal" : null,
     low: set.has("low") ? "low" : null,
     medium: set.has("medium") ? "medium" : null,
     high: set.has("high") ? "high" : null,
     xhigh: set.has("xhigh") ? "xhigh" : null,
-    max: set.has("max") ? "max" : null,
+    max: hasMax ? "max" : null,
   };
 }

@@ -48,6 +48,64 @@ export interface OpenModelsOptions {
   currentThinkingLevel?: string;
 }
 
+interface TransportMetadata {
+  api?: string;
+  baseUrl?: string;
+  headers?: Record<string, string>;
+  compat?: unknown;
+}
+
+function extractTransportMetadata(m: ModelItem | undefined): TransportMetadata {
+  if (!m || typeof m !== "object") return {};
+  const meta: TransportMetadata = {};
+  if (typeof (m as any).api === "string" && (m as any).api) meta.api = (m as any).api;
+  if (typeof (m as any).baseUrl === "string" && (m as any).baseUrl) meta.baseUrl = (m as any).baseUrl;
+  if ((m as any).headers && typeof (m as any).headers === "object") {
+    meta.headers = (m as any).headers as Record<string, string>;
+  }
+  if ((m as any).compat !== undefined) meta.compat = (m as any).compat;
+  return meta;
+}
+
+function applyMissingTransport(target: ModelItem, source?: TransportMetadata): ModelItem {
+  if (!source) return target;
+  if (!(target as any).api && source.api) (target as any).api = source.api;
+  if (!(target as any).baseUrl && source.baseUrl) (target as any).baseUrl = source.baseUrl;
+  if ((target as any).headers === undefined && source.headers !== undefined) (target as any).headers = source.headers;
+  if ((target as any).compat === undefined && source.compat !== undefined) (target as any).compat = source.compat;
+  return target;
+}
+
+async function findRegistryModel(
+  ctx: ExtensionContext,
+  provider: string,
+  modelId: string,
+  getAvailableOnce?: () => Promise<ModelItem[] | undefined>,
+): Promise<ModelItem | undefined> {
+  const registry = (ctx as any).modelRegistry;
+  if (!registry) return undefined;
+  try {
+    const found = registry.find?.(provider, modelId);
+    if (found) return found as ModelItem;
+  } catch {
+    /* ignore find error */
+  }
+  try {
+    const available = getAvailableOnce
+      ? await getAvailableOnce()
+      : await registry.getAvailable?.();
+    if (Array.isArray(available)) {
+      const provLower = provider.toLowerCase();
+      return available.find(
+        (entry) => String(entry?.provider ?? "").toLowerCase() === provLower && entry?.id === modelId,
+      ) as ModelItem | undefined;
+    }
+  } catch {
+    /* ignore getAvailable error */
+  }
+  return undefined;
+}
+
 /**
  * Open the DC Studio 3-panel Model & Reasoning Selector modal.
  */
@@ -105,11 +163,75 @@ export async function openModelsSelector(
 
   // 2. Recargar dinámicamente el catálogo en vivo de CLIProxy (/v1/models), purgando obsoletos
   try {
+    const preReloadCpamById = new Map<string, TransportMetadata>();
+    const preReloadCpamFallback: TransportMetadata = {};
+    for (const m of models) {
+      if (String(m.provider ?? "").toLowerCase() !== "cpam") continue;
+      const meta = extractTransportMetadata(m);
+      if (m.id) preReloadCpamById.set(m.id, meta);
+      if (!preReloadCpamFallback.api && meta.api) preReloadCpamFallback.api = meta.api;
+      if (!preReloadCpamFallback.baseUrl && meta.baseUrl) preReloadCpamFallback.baseUrl = meta.baseUrl;
+      if (preReloadCpamFallback.headers === undefined && meta.headers !== undefined) {
+        preReloadCpamFallback.headers = meta.headers;
+      }
+      if (preReloadCpamFallback.compat === undefined && meta.compat !== undefined) {
+        preReloadCpamFallback.compat = meta.compat;
+      }
+    }
+
     const reloadRes = await reloadLiveCliProxyModels({ persistToDisk: true });
     if (reloadRes.models.length > 0) {
+      try {
+        await (ctx as any).modelRegistry?.refresh?.({ allowNetwork: false });
+      } catch {
+        /* ignore refresh error */
+      }
+
+      let refreshedAvailableCache: ModelItem[] | undefined | null = null;
+      const getAvailableOnce = async (): Promise<ModelItem[] | undefined> => {
+        if (refreshedAvailableCache !== null) return refreshedAvailableCache;
+        try {
+          const available = await (ctx as any).modelRegistry?.getAvailable?.();
+          refreshedAvailableCache = Array.isArray(available) ? available : undefined;
+        } catch {
+          refreshedAvailableCache = undefined;
+        }
+        return refreshedAvailableCache;
+      };
+
+      const hydratedCpamModels: ModelItem[] = [];
+      for (const m of reloadRes.models) {
+        const regModel = await findRegistryModel(ctx, "cpam", m.id, getAvailableOnce);
+        const regMeta = extractTransportMetadata(regModel);
+        const reloadMeta = extractTransportMetadata(m);
+        const preMeta = preReloadCpamById.get(m.id);
+
+        const hydrated: ModelItem = {
+          ...(regModel ?? {}),
+          ...m,
+          contextWindow: m.contextWindow ?? regModel?.contextWindow,
+          maxTokens: m.maxTokens ?? regModel?.maxTokens,
+        };
+
+        const fallbackMeta = regModel ? preMeta : (preMeta ?? preReloadCpamFallback);
+        const api = regMeta.api ?? reloadMeta.api ?? preMeta?.api ?? preReloadCpamFallback.api;
+        const baseUrl = regMeta.baseUrl ?? reloadMeta.baseUrl ?? preMeta?.baseUrl ?? preReloadCpamFallback.baseUrl;
+        const headers = regMeta.headers ?? reloadMeta.headers ?? fallbackMeta?.headers;
+        const compat = regMeta.compat ?? reloadMeta.compat ?? fallbackMeta?.compat;
+
+        if (api) (hydrated as any).api = api;
+        else delete (hydrated as any).api;
+        if (baseUrl) (hydrated as any).baseUrl = baseUrl;
+        else delete (hydrated as any).baseUrl;
+        if (headers !== undefined) (hydrated as any).headers = headers;
+        if (compat !== undefined) (hydrated as any).compat = compat;
+
+        hydratedCpamModels.push(hydrated);
+      }
+
       models = [
         ...models.filter((m) => String(m.provider ?? "").toLowerCase() !== "cpam"),
-        ...reloadRes.models,
+        ...hydratedCpamModels,
       ];
     }
   } catch {
@@ -208,9 +330,24 @@ export async function openModelsSelector(
         onApply: async (selectedModel: ModelItem, effort?: string) => {
           done();
           try {
-            const ok = await (pi as any).setModel(selectedModel);
+            const modelToApply: ModelItem = { ...selectedModel };
+            if (
+              !(modelToApply as any).api ||
+              !(modelToApply as any).baseUrl ||
+              (modelToApply as any).headers === undefined ||
+              (modelToApply as any).compat === undefined
+            ) {
+              const regModel = await findRegistryModel(
+                ctx,
+                modelToApply.provider || "cpam",
+                modelToApply.id,
+              );
+              applyMissingTransport(modelToApply, extractTransportMetadata(regModel));
+            }
+
+            const ok = await (pi as any).setModel(modelToApply);
             if (ok) {
-              if (effort && effort !== "off") {
+              if (effort) {
                 try {
                   pi.setThinkingLevel(effort as any);
                 } catch {
@@ -219,7 +356,7 @@ export async function openModelsSelector(
               }
 
               // Guardar de forma persistente en settings.json
-              persistDefaultModel(selectedModel, effort, (msg) => {
+              persistDefaultModel(modelToApply, effort, (msg) => {
                 dcNotifier.notify(ctx, "Error default", msg, "error");
               });
 
@@ -230,15 +367,15 @@ export async function openModelsSelector(
                 /* ignore */
               }
               const effText = effectiveLvl && effectiveLvl !== "off" ? ` [🧠 ${effectiveLvl}]` : "";
-              const providerStr = selectedModel.provider ? `${selectedModel.provider}/` : "";
+              const providerStr = modelToApply.provider ? `${modelToApply.provider}/` : "";
               dcNotifier.notify(
                 ctx,
                 "Modelo default",
-                `${providerStr}${selectedModel.id}${effText}`,
+                `${providerStr}${modelToApply.id}${effText}`,
                 "info",
               );
             } else {
-              dcNotifier.notify(ctx, "Error de modelo", `No se pudo activar ${selectedModel.id}`, "error");
+              dcNotifier.notify(ctx, "Error de modelo", `No se pudo activar ${modelToApply.id}`, "error");
             }
           } catch (e: any) {
             dcNotifier.notify(ctx, "Error", String(e?.message ?? e), "error");

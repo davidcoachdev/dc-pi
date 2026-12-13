@@ -41,9 +41,10 @@ test("DcModelsPanel renders 3 columns and filters by account tab", () => {
   assert.ok(lines.length > 5);
   assert.ok(lines.some((l) => l.includes("Cuentas") && l.includes("Effort")));
 
-  // Initial tab is "ac01", contains 2 models
+  // Initial tab is "ac01", contains 2 models (sorted alphabetically by model name)
   assert.equal(panel.getFilteredModels().length, 2);
-  assert.equal(panel.getFilteredModels()[0]!.id, "ac01/gemini-3-flash");
+  assert.equal(panel.getFilteredModels()[0]!.id, "ac01/claude-3-7-sonnet");
+  assert.equal(panel.getFilteredModels()[1]!.id, "ac01/gemini-3-flash");
 
   // Switch to "ac07" tab (Down arrow when focus is tabs)
   panel.setFocus("tabs");
@@ -119,9 +120,9 @@ test("DcModelsPanel navigates between panels with Tab and applies with Enter", (
   const selectedEff = panel.getSelectedEffort();
   assert.ok(selectedEff);
 
-  // Enter applies selected model with effort
+  // Enter applies selected model with effort (first model is claude-3-7-sonnet after consistent alphabetical sorting)
   panel.handleInput("\r");
-  assert.equal(appliedModel?.id, "ac01/gemini-3-flash");
+  assert.equal(appliedModel?.id, "ac01/claude-3-7-sonnet");
   assert.equal(appliedEffort, selectedEff);
 });
 
@@ -171,7 +172,7 @@ test("DcModelsPanel toggles detailed info view with Spacebar", () => {
   const lines = panel.render(80);
   assert.ok(lines.some((l) => l.includes("Identificación del Modelo")));
   assert.ok(lines.some((l) => l.includes("Límites y Capacidades")));
-  assert.ok(lines.some((l) => l.includes("ac01/gemini-3-flash")));
+  assert.ok(lines.some((l) => l.includes("ac01/claude-3-7-sonnet")));
 
   // Press Spacebar again -> returns to 3 panels
   panel.handleInput(" ");
@@ -679,4 +680,503 @@ test("reloadLiveCliProxyModels purges stale models, preserves cost, and keeps ot
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("reloadLiveCliProxyModels and syncLiveCliProxyModels attach provider/model transport fields in memory while keeping disk models.json clean", async () => {
+  const { reloadLiveCliProxyModels, syncLiveCliProxyModels } = await import("../src/features/dc-models/core/dc-models-sync.ts");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-models-sync-transport-"));
+  const modelsJsonPath = path.join(tmpDir, "models.json");
+
+  try {
+    fs.writeFileSync(
+      modelsJsonPath,
+      JSON.stringify({
+        providers: {
+          cpam: {
+            baseUrl: "http://127.0.0.1:8317/v1",
+            api: "openai-completions",
+            models: [
+              {
+                id: "ac01/existing-model",
+                name: "AC01 · Existing Model",
+                cost: { input: 3, output: 15 },
+              },
+              {
+                id: "cc-04/override-model",
+                name: "CC-04 · Override Model",
+                api: "openai-responses",
+                baseUrl: "http://127.0.0.1:9999/v1",
+              },
+            ],
+          },
+        },
+      }, null, 2),
+      "utf8",
+    );
+
+    const mockClient = {
+      getModels: async () => [
+        { id: "ac01/existing-model", context_window: 128000, max_tokens: 8192 },
+        { id: "cc-04/gpt-6.2-sol", context_window: 200000, max_tokens: 16384 },
+        { id: "cc-04/override-model", context_window: 200000, max_tokens: 16384 },
+      ],
+    } as any;
+
+    const reloadRes = await reloadLiveCliProxyModels({
+      persistToDisk: true,
+      client: mockClient,
+      modelsJsonPath,
+    });
+
+    const gptMem = reloadRes.models.find((m) => m.id === "cc-04/gpt-6.2-sol");
+    const existingMem = reloadRes.models.find((m) => m.id === "ac01/existing-model");
+    const overrideMem = reloadRes.models.find((m) => m.id === "cc-04/override-model");
+
+    assert.equal(gptMem?.api, "openai-completions");
+    assert.equal(gptMem?.baseUrl, "http://127.0.0.1:8317/v1");
+    assert.equal(existingMem?.api, "openai-completions");
+    assert.equal(existingMem?.baseUrl, "http://127.0.0.1:8317/v1");
+    assert.deepEqual((existingMem as any)?.cost, { input: 3, output: 15 });
+    assert.equal(overrideMem?.api, "openai-responses");
+    assert.equal(overrideMem?.baseUrl, "http://127.0.0.1:9999/v1");
+
+    const diskAfterReload = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
+    const diskGpt = diskAfterReload.providers.cpam.models.find((m: any) => m.id === "cc-04/gpt-6.2-sol");
+    const diskExisting = diskAfterReload.providers.cpam.models.find((m: any) => m.id === "ac01/existing-model");
+    const diskOverride = diskAfterReload.providers.cpam.models.find((m: any) => m.id === "cc-04/override-model");
+    assert.equal(diskGpt.api, undefined, "Provider-level api should not be duplicated onto disk entries");
+    assert.equal(diskGpt.baseUrl, undefined, "Provider-level baseUrl should not be duplicated onto disk entries");
+    assert.deepEqual(diskExisting.cost, { input: 3, output: 15 });
+    assert.equal(diskOverride.api, "openai-responses", "Model-level api override should be preserved on disk");
+    assert.equal(diskOverride.baseUrl, "http://127.0.0.1:9999/v1", "Model-level baseUrl override should be preserved on disk");
+
+    const syncClient = {
+      getModels: async () => [
+        { id: "cc-04/sync-only-model", context_window: 200000, max_tokens: 16384 },
+      ],
+    } as any;
+    const syncRes = await syncLiveCliProxyModels([], {
+      persistToDisk: true,
+      client: syncClient,
+      modelsJsonPath,
+    });
+    const syncedMem = syncRes.merged.find((m) => m.id === "cc-04/sync-only-model");
+    assert.equal(syncedMem?.api, "openai-completions");
+    assert.equal(syncedMem?.baseUrl, "http://127.0.0.1:8317/v1");
+
+    const diskAfterSync = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
+    const diskSynced = diskAfterSync.providers.cpam.models.find((m: any) => m.id === "cc-04/sync-only-model");
+    assert.equal(diskSynced.api, undefined);
+    assert.equal(diskSynced.baseUrl, undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("openModelsSelector hydrates refreshed registry transport metadata and passes api/baseUrl to pi.setModel", async () => {
+  const tmpAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-models-refresh-apply-"));
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const origGetModels = cliProxyClient.getModels.bind(cliProxyClient);
+  const origGetAuthFiles = cliProxyClient.getAuthFiles.bind(cliProxyClient);
+
+  try {
+    process.env.PI_CODING_AGENT_DIR = tmpAgentDir;
+    const modelsJsonPath = path.join(tmpAgentDir, "models.json");
+    fs.writeFileSync(
+      modelsJsonPath,
+      JSON.stringify({
+        providers: {
+          cpam: {
+            baseUrl: "http://127.0.0.1:8317/v1",
+            api: "openai-completions",
+            models: [
+              { id: "ac01/legacy-model", name: "AC01 · Legacy Model" },
+            ],
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    cliProxyClient.getAuthFiles = async () => ({ files: [] });
+    cliProxyClient.getModels = async () => [
+      { id: "cc-04/gpt-6.2-sol", context_window: 1_048_576, max_tokens: 128_000 },
+    ];
+
+    let refreshCalls = 0;
+    let registryModels: any[] = [
+      {
+        id: "ac01/legacy-model",
+        provider: "cpam",
+        name: "AC01 · Legacy Model",
+        api: "openai-completions",
+        baseUrl: "http://127.0.0.1:8317/v1",
+      },
+    ];
+
+    const mockCtx = {
+      hasUI: true,
+      mode: "tui",
+      modelRegistry: {
+        refresh: async () => {
+          refreshCalls++;
+          const parsed = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
+          const cpam = parsed.providers.cpam;
+          registryModels = (cpam.models ?? []).map((m: any) => ({
+            ...m,
+            provider: "cpam",
+            api: m.api ?? cpam.api,
+            baseUrl: m.baseUrl ?? cpam.baseUrl,
+            headers: { "X-Refreshed": "yes" },
+            compat: { supportsStore: false },
+          }));
+        },
+        getAvailable: async () => registryModels,
+        find: (provider: string, id: string) =>
+          registryModels.find((m) => m.provider === provider && m.id === id),
+      },
+      ui: {
+        custom: async (factory: any) => {
+          let resolveDone!: () => void;
+          const donePromise = new Promise<void>((resolve) => { resolveDone = resolve; });
+          const mockTui = { terminal: { rows: 40, columns: 100 }, requestRender: () => {} };
+          const comp = factory(mockTui, dummyTheme, {}, () => { resolveDone(); });
+          comp.render(100);
+          comp.handleInput("\r");
+          await donePromise;
+          return undefined;
+        },
+      },
+    } as any;
+
+    let appliedModel: any;
+    let resolveSetModel!: () => void;
+    const setModelPromise = new Promise<void>((resolve) => { resolveSetModel = resolve; });
+    const mockPi = {
+      setModel: async (model: any) => {
+        appliedModel = model;
+        resolveSetModel();
+        return true;
+      },
+      getThinkingLevel: () => "medium",
+    } as any;
+
+    await openModelsSelector(mockCtx, mockPi);
+    await setModelPromise;
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.ok(refreshCalls >= 2, `Expected modelRegistry.refresh to run both before and after reload (got ${refreshCalls})`);
+    assert.equal(appliedModel?.id, "cc-04/gpt-6.2-sol");
+    assert.equal(appliedModel?.provider, "cpam");
+    assert.equal(appliedModel?.api, "openai-completions");
+    assert.equal(appliedModel?.baseUrl, "http://127.0.0.1:8317/v1");
+    assert.deepEqual(appliedModel?.headers, { "X-Refreshed": "yes" });
+    assert.deepEqual(appliedModel?.compat, { supportsStore: false });
+    assert.equal(appliedModel?.contextWindow, 272_000, "Calibrated contextWindow should be preserved");
+    assert.equal(appliedModel?.maxTokens, 65_536, "Calibrated maxTokens should be preserved");
+  } finally {
+    cliProxyClient.getModels = origGetModels;
+    cliProxyClient.getAuthFiles = origGetAuthFiles;
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
+    fs.rmSync(tmpAgentDir, { recursive: true, force: true });
+  }
+});
+
+test("openModelsSelector preserves api and baseUrl for newly reloaded cpam model when modelRegistry.refresh/find is a no-op or unavailable", async () => {
+  const tmpAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-models-noop-apply-"));
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const origGetModels = cliProxyClient.getModels.bind(cliProxyClient);
+  const origGetAuthFiles = cliProxyClient.getAuthFiles.bind(cliProxyClient);
+
+  try {
+    process.env.PI_CODING_AGENT_DIR = tmpAgentDir;
+    const modelsJsonPath = path.join(tmpAgentDir, "models.json");
+    cliProxyClient.getAuthFiles = async () => ({ files: [] });
+    cliProxyClient.getModels = async () => [
+      { id: "cc-04/gpt-6.2-sol", context_window: 200000, max_tokens: 16384 },
+    ];
+
+    // Case A: models.json has provider-level api/baseUrl, refresh is no-op, find is missing
+    fs.writeFileSync(
+      modelsJsonPath,
+      JSON.stringify({
+        providers: {
+          cpam: {
+            baseUrl: "http://127.0.0.1:8317/v1",
+            api: "openai-completions",
+            models: [{ id: "ac01/legacy-stale-model", name: "AC01 · Legacy Stale Model" }],
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const runApply = async (modelRegistry: any) => {
+      let appliedModel: any;
+      let resolveSetModel!: () => void;
+      const setModelPromise = new Promise<void>((resolve) => { resolveSetModel = resolve; });
+      const mockCtx = {
+        hasUI: true,
+        mode: "tui",
+        modelRegistry,
+        ui: {
+          custom: async (factory: any) => {
+            let resolveDone!: () => void;
+            const donePromise = new Promise<void>((resolve) => { resolveDone = resolve; });
+            const mockTui = { terminal: { rows: 40, columns: 100 }, requestRender: () => {} };
+            const comp = factory(mockTui, dummyTheme, {}, () => { resolveDone(); });
+            comp.render(100);
+            comp.handleInput("\r");
+            await donePromise;
+            return undefined;
+          },
+        },
+      } as any;
+      const mockPi = {
+        setModel: async (model: any) => {
+          appliedModel = model;
+          resolveSetModel();
+          return true;
+        },
+        getThinkingLevel: () => "medium",
+      } as any;
+      await openModelsSelector(mockCtx, mockPi);
+      await setModelPromise;
+      await new Promise((r) => setTimeout(r, 0));
+      return appliedModel;
+    };
+
+    const appliedA = await runApply({
+      refresh: async () => {},
+      getAvailable: async () => [
+        {
+          id: "ac01/legacy-stale-model",
+          provider: "cpam",
+          name: "AC01 · Legacy Stale Model",
+          api: "openai-completions",
+          baseUrl: "http://127.0.0.1:8317/v1",
+        },
+      ],
+    });
+    assert.equal(appliedA?.id, "cc-04/gpt-6.2-sol");
+    assert.equal(appliedA?.api, "openai-completions");
+    assert.equal(appliedA?.baseUrl, "http://127.0.0.1:8317/v1");
+
+    // Case B: models.json lacks api/baseUrl, refresh/find are no-op/missing, pre-reload cpam model carries transport metadata
+    fs.writeFileSync(
+      modelsJsonPath,
+      JSON.stringify({
+        providers: {
+          cpam: {
+            models: [{ id: "ac01/legacy-stale-model", name: "AC01 · Legacy Stale Model" }],
+          },
+        },
+      }),
+      "utf8",
+    );
+    const appliedB = await runApply({
+      refresh: async () => {},
+      getAvailable: async () => [
+        {
+          id: "ac01/legacy-stale-model",
+          provider: "cpam",
+          name: "AC01 · Legacy Stale Model",
+          api: "openai-completions",
+          baseUrl: "http://127.0.0.1:8317/v1",
+          headers: { "X-Pre": "1" },
+          compat: { supportsUsageInStreaming: false },
+        },
+      ],
+    });
+    assert.equal(appliedB?.id, "cc-04/gpt-6.2-sol");
+    assert.equal(appliedB?.api, "openai-completions");
+    assert.equal(appliedB?.baseUrl, "http://127.0.0.1:8317/v1");
+    assert.deepEqual(appliedB?.headers, { "X-Pre": "1" });
+    assert.deepEqual(appliedB?.compat, { supportsUsageInStreaming: false });
+
+    // Case C: onApply fallback resolves missing metadata via find when initial hydration had none
+    let findCalls = 0;
+    const appliedC = await runApply({
+      refresh: async () => {},
+      getAvailable: async () => [],
+      find: (provider: string, id: string) => {
+        findCalls++;
+        if (findCalls === 1) return undefined;
+        if (provider === "cpam" && id === "cc-04/gpt-6.2-sol") {
+          return {
+            id: "cc-04/gpt-6.2-sol",
+            provider: "cpam",
+            api: "openai-completions",
+            baseUrl: "http://127.0.0.1:8317/v1",
+            headers: { "X-Apply": "1" },
+            compat: { supportsStore: false },
+          };
+        }
+        return undefined;
+      },
+    });
+    assert.equal(appliedC?.id, "cc-04/gpt-6.2-sol");
+    assert.equal(appliedC?.api, "openai-completions");
+    assert.equal(appliedC?.baseUrl, "http://127.0.0.1:8317/v1");
+    assert.deepEqual(appliedC?.headers, { "X-Apply": "1" });
+    assert.deepEqual(appliedC?.compat, { supportsStore: false });
+  } finally {
+    cliProxyClient.getModels = origGetModels;
+    cliProxyClient.getAuthFiles = origGetAuthFiles;
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
+    fs.rmSync(tmpAgentDir, { recursive: true, force: true });
+  }
+});
+
+test("convertCliProxyToModelItem correctly configures reasoning and effort for Codex (cc- accounts) and Antigravity models", async () => {
+  const { convertCliProxyToModelItem, isReasoningModel } = await import(
+    "../src/features/dc-models/core/dc-models-sync.ts"
+  );
+  const { buildStrictThinkingLevelMap } = await import(
+    "../src/features/dc-models/core/dc-model-calibration.ts"
+  );
+
+  // 1. Codex / CC accounts reasoning models
+  const codexSol = convertCliProxyToModelItem({
+    id: "cc-06/gpt-5.6-sol",
+    display_name: "GPT-5.6 Sol",
+    supported_reasoning_levels: [
+      { effort: "low" },
+      { effort: "medium" },
+      { effort: "high" },
+      { effort: "xhigh" },
+      { effort: "max" },
+      { effort: "ultra" },
+    ],
+  });
+  assert.equal(codexSol.reasoning, true, "cc-06/gpt-5.6-sol must be recognized as reasoning");
+  assert.equal((codexSol as any).thinkingLevelMap?.off, "none", "off must map to 'none'");
+  assert.equal((codexSol as any).thinkingLevelMap?.low, "low");
+  assert.equal((codexSol as any).thinkingLevelMap?.medium, "medium");
+  assert.equal((codexSol as any).thinkingLevelMap?.high, "high");
+  assert.equal((codexSol as any).thinkingLevelMap?.xhigh, "xhigh");
+  assert.equal((codexSol as any).thinkingLevelMap?.max, "max");
+
+  // 2. CC Codex Astra with persistent
+  const codexAstra = convertCliProxyToModelItem({
+    id: "cc-07/gpt-6.3-astra",
+    display_name: "GPT 6.3 Astra",
+    supported_reasoning_levels: [
+      { effort: "low" },
+      { effort: "medium" },
+      { effort: "high" },
+      { effort: "persistent" },
+    ],
+  });
+  assert.equal(codexAstra.reasoning, true);
+  assert.equal((codexAstra as any).thinkingLevelMap?.off, "none");
+  assert.equal((codexAstra as any).thinkingLevelMap?.max, "max", "persistent maps to max");
+
+  // 3. CC Image model should NOT be marked as reasoning
+  const codexImage = convertCliProxyToModelItem({
+    id: "cc-01/gpt-image-2",
+    display_name: "GPT Image 2",
+  });
+  assert.equal(codexImage.reasoning, false, "Image models must have reasoning: false");
+  assert.equal(isReasoningModel("cc-01/gpt-image-2"), false);
+
+  // 4. Fixed Antigravity high-only model
+  const fixedHigh = convertCliProxyToModelItem({
+    id: "ac-11/gemini-4-hydrogen-high",
+    supported_reasoning_levels: [{ effort: "high" }],
+  });
+  assert.equal(fixedHigh.reasoning, true);
+  assert.equal((fixedHigh as any).thinkingLevelMap?.high, "high");
+  assert.equal((fixedHigh as any).thinkingLevelMap?.low, null);
+  assert.equal((fixedHigh as any).thinkingLevelMap?.medium, null);
+  assert.equal((fixedHigh as any).thinkingLevelMap?.off, null, "Fixed single-level reasoning does not allow off");
+
+  // 5. Tiered Antigravity model
+  const tieredFlash = convertCliProxyToModelItem({
+    id: "ac-10/gemini-3.8-flash-tiered",
+    supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }, { effort: "high" }],
+  });
+  assert.equal(tieredFlash.reasoning, true);
+  assert.equal((tieredFlash as any).thinkingLevelMap?.low, "low");
+  assert.equal((tieredFlash as any).thinkingLevelMap?.medium, "medium");
+  assert.equal((tieredFlash as any).thinkingLevelMap?.high, "high");
+  assert.equal((tieredFlash as any).thinkingLevelMap?.max, null);
+  assert.equal((tieredFlash as any).thinkingLevelMap?.off, "none");
+
+  // 6. Direct calibration builder tests
+  const mapWithUltra = buildStrictThinkingLevelMap(["low", "medium", "ultra"]);
+  assert.equal(mapWithUltra.max, "max");
+  assert.equal(mapWithUltra.off, "none");
+  assert.equal(mapWithUltra.high, null);
+});
+
+test("sortModelsConsistently and DcModelsPanel order models identically across ac-* and cc-* accounts", async () => {
+  const { sortModelsConsistently } = await import(
+    "../src/features/dc-models/core/dc-models-sync.ts"
+  );
+  const { DcModelsPanel } = await import(
+    "../src/features/dc-models/dc-models-panel.ts"
+  );
+
+  const unorderedModels = [
+    { id: "ac-19/gemini-4-hydrogen-high" },
+    { id: "ac-11/gemini-3-flash" },
+    { id: "cc-06/gpt-5.6-sol" },
+    { id: "ac-19/gemini-3-flash" },
+    { id: "cc-01/gpt-6.2-sol" },
+    { id: "cc-06/codex-auto-review" },
+    { id: "ac-11/gemini-4-hydrogen-high" },
+    { id: "cc-01/gpt-5.6-sol" },
+    { id: "cc-01/codex-auto-review" },
+    { id: "cc-06/gpt-6.2-sol" },
+  ];
+
+  const sorted = sortModelsConsistently(unorderedModels);
+  const ac11List = sorted.filter((m) => m.id.startsWith("ac-11/")).map((m) => m.id.replace("ac-11/", ""));
+  const ac19List = sorted.filter((m) => m.id.startsWith("ac-19/")).map((m) => m.id.replace("ac-19/", ""));
+  const cc01List = sorted.filter((m) => m.id.startsWith("cc-01/")).map((m) => m.id.replace("cc-01/", ""));
+  const cc06List = sorted.filter((m) => m.id.startsWith("cc-06/")).map((m) => m.id.replace("cc-06/", ""));
+
+  assert.deepEqual(ac11List, ac19List, "AC accounts must have the exact same model sequence");
+  assert.deepEqual(cc01List, cc06List, "CC accounts must have the exact same model sequence");
+  assert.deepEqual(ac11List, ["gemini-3-flash", "gemini-4-hydrogen-high"]);
+  assert.deepEqual(cc01List, ["codex-auto-review", "gpt-5.6-sol", "gpt-6.2-sol"]);
+
+  // Test inside DcModelsPanel
+  const tabs = [
+    { id: "ac-11", title: "AC-11" },
+    { id: "ac-19", title: "AC-19" },
+    { id: "cc-01", title: "CC-01" },
+    { id: "cc-06", title: "CC-06" },
+  ];
+  const panel = new DcModelsPanel({
+    theme: dummyTheme,
+    models: unorderedModels as any,
+    tabs,
+    onApply: () => {},
+    onCancel: () => {},
+    requestRender: () => {},
+  });
+
+  // Switch to cc-01
+  (panel as any).activeTabId = "cc-01";
+  const cc01PanelList = panel.getFilteredModels().map((m) => m.id.replace("cc-01/", ""));
+
+  // Switch to cc-06
+  (panel as any).activeTabId = "cc-06";
+  const cc06PanelList = panel.getFilteredModels().map((m) => m.id.replace("cc-06/", ""));
+
+  assert.deepEqual(cc01PanelList, cc06PanelList);
+  assert.deepEqual(cc01PanelList, ["codex-auto-review", "gpt-5.6-sol", "gpt-6.2-sol"]);
+});
+
+
 

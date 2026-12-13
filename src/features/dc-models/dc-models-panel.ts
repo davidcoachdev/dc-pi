@@ -178,9 +178,11 @@ export class DcModelsPanel implements Component {
 
   /**
    * Modelos filtrados: Si el foco NO es "tabs", filtra la columna de modelos.
+   * Se ordenan de forma consistente por su nombre base para que en todas las
+   * cuentas (ac-*, cc-*) aparezcan exactamente en la misma secuencia ordenada.
    */
   getFilteredModels(): ModelItem[] {
-    return this.allModels.filter((m) => {
+    const list = this.allModels.filter((m) => {
       // Tab filter por cuenta/prefijo o provider
       const tabLower = this.activeTabId.toLowerCase();
       const idLower = m.id.toLowerCase();
@@ -207,6 +209,14 @@ export class DcModelsPanel implements Component {
         }
       }
       return true;
+    });
+
+    return list.sort((a, b) => {
+      const partsA = a.id.split("/");
+      const partsB = b.id.split("/");
+      const baseA = partsA.length > 1 ? partsA.slice(1).join("/") : a.id;
+      const baseB = partsB.length > 1 ? partsB.slice(1).join("/") : b.id;
+      return baseA.localeCompare(baseB, undefined, { numeric: true, sensitivity: "base" });
     });
   }
 
