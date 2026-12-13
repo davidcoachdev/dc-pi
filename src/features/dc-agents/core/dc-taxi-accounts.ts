@@ -95,7 +95,7 @@ export function discoverCpamAccounts(
   );
 }
 
-/** Cuentas VIP reservadas exclusivamente para el orquestador bajo selección manual (cc1..cc4, uc01..uc05, zerolimit, mwapi, nvidia, deepseek...) */
+/** Cuentas VIP reservadas exclusivamente para el orquestador bajo selección manual (cc1..cc4, uc01..uc05, ap01..ap05, zerolimit, mwapi, nvidia, deepseek...) */
 export const DEFAULT_VIP_ACCOUNTS: readonly string[] = [
   "cc1",
   "cc2",
@@ -106,6 +106,7 @@ export const DEFAULT_VIP_ACCOUNTS: readonly string[] = [
   "uc03",
   "uc04",
   "uc05",
+  "ap01",
   "zerolimit",
   "mwapi",
   "nvidia",
@@ -114,7 +115,7 @@ export const DEFAULT_VIP_ACCOUNTS: readonly string[] = [
 
 export const VIP_ACCOUNTS: readonly string[] = DEFAULT_VIP_ACCOUNTS;
 
-const VIP_ACCOUNT_PATTERN = /^(?:cc[-_]?\d+|uc[-_]?\d+|zerolimit.*|mwapi.*|nvidia.*|deepseek.*)$/i;
+const VIP_ACCOUNT_PATTERN = /^(?:cc[-_]?\d+|uc[-_]?\d+|ap[-_]?\d+|zerolimit.*|mwapi.*|nvidia.*|deepseek.*)$/i;
 
 export function isVipAccount(account?: string): boolean {
   if (!account) return false;
@@ -170,10 +171,12 @@ export function discoverVipAccounts(
   const allDiscovered = Array.from(discovered);
   const hasHyphenatedCc = allDiscovered.some((v) => /^cc-\d+$/i.test(v));
   const hasHyphenatedUc = allDiscovered.some((v) => /^uc-\d+$/i.test(v));
+  const hasHyphenatedAp = allDiscovered.some((v) => /^ap-\d+$/i.test(v));
 
   const filtered = allDiscovered.filter((v) => {
     if (hasHyphenatedCc && /^cc\d+$/i.test(v)) return false;
     if (hasHyphenatedUc && /^uc\d+$/i.test(v)) return false;
+    if (hasHyphenatedAp && /^ap\d+$/i.test(v)) return false;
     return true;
   });
 

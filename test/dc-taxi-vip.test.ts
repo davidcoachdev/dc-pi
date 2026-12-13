@@ -8,6 +8,7 @@ import {
   acquireOrchestratorTaxi,
   loadFleetState,
   saveFleetState,
+  createInitialFleetState,
   withFleetLock,
 } from "../src/features/dc-agents/core/dc-taxi-dispatcher.ts";
 import { isVipAccount, VIP_ACCOUNTS, discoverVipAccounts, discoverCpamAccounts } from "../src/features/dc-agents/core/dc-taxi-accounts.ts";
@@ -663,6 +664,110 @@ test("dc-taxi-vip: deepseek es cuenta VIP, se extrae del modelId y los subagente
     const loaded = loadFleetState(fleetPath, accounts).fleet;
     assert.equal(loaded.deepseek?.status, "libre");
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("dc-taxi-vip: cuentas con prefijo ap (ej. ap-01) son VIP, se descubren y los subagentes no pueden arrendarlas", () => {
+  assert.equal(isVipAccount("ap-01"), true);
+  assert.equal(isVipAccount("AP-01"), true);
+  assert.equal(isVipAccount("ap01"), true);
+  assert.equal(isVipAccount("ap-02"), true);
+  assert.equal(isVipAccount("ap_03"), true);
+  assert.equal(isVipAccount("apple"), false);
+  assert.equal(isVipAccount("ap"), false);
+  assert.equal(extractAccountFromModelId("ap-01/gemini-3.8-flash-tiered"), "ap-01");
+  assert.equal(extractAccountFromModelId("cpam/ap-01/gemini-3.8-flash-tiered"), "ap-01");
+  assert.equal(extractAccountFromModelId("apple/gemini-3.8-flash-tiered"), undefined);
+
+  // Verificar que resolveExecutionModel no confunde proveedores que empiezan con ap (ej: apple) con cuentas
+  const appleResolved = resolveExecutionModel({ requestedModel: "apple/gemini-3.8-flash-tiered" });
+  assert.notEqual(appleResolved.requestedAccount, "apple");
+
+  const apResolved = resolveExecutionModel({ requestedModel: "cpam/ap-01/gemini-3.8-flash-tiered" });
+  assert.equal(apResolved.requestedAccount, "ap-01");
+
+  // Verificar descubrimiento dinámico en models.json y filtrado legacy
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-taxi-ap-vip-test-"));
+  const modelsJsonPath = path.join(tmpDir, "models.json");
+  const fleetPath = path.join(tmpDir, "fleet.json");
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = tmpDir;
+
+  try {
+    fs.writeFileSync(
+      modelsJsonPath,
+      JSON.stringify({
+        providers: {
+          cpam: {
+            models: [
+              { id: "ap-01/gemini-3.8-flash-tiered" },
+              { id: "ap01/gemini-3.8-flash-tiered" },
+              { id: "ac-02/gemini-3.8-flash-tiered" },
+            ],
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const discoveredVips = discoverVipAccounts(modelsJsonPath);
+    assert.ok(discoveredVips.includes("ap-01"), "discoverVipAccounts debe incluir ap-01");
+    assert.ok(!discoveredVips.includes("ap01"), "discoverVipAccounts debe filtrar ap01 legacy cuando existe ap-01");
+
+    // Verificar en loadFleetState: ap-01 debe crearse como tier 'vip'
+    const accounts = ["ac-02", "ap-01"];
+    saveFleetState(
+      {
+        fleet: {
+          "ac-02": {
+            account: "ac-02",
+            status: "ocupado" as const,
+            tier: "standard" as const,
+            passenger: {
+              type: "subagent" as const,
+              sessionId: "other-sess",
+              pid: process.pid,
+              startedAt: Date.now(),
+              heartbeatAt: Date.now(),
+            },
+          },
+          "ap-01": {
+            account: "ap-01",
+            status: "libre" as const,
+            tier: "vip" as const,
+            passenger: null,
+          },
+        },
+        lastUpdated: Date.now(),
+      },
+      fleetPath,
+    );
+
+    const leasedAuto = leaseTaxi({ type: "subagent", sessionId: "sub-ap-1", pid: process.pid }, undefined, fleetPath, undefined, accounts);
+    assert.equal(leasedAuto, null, "Flota estándar agotada: subagente NO debe recibir ap-01");
+
+    const leasedPreferred = leaseTaxi({ type: "subagent", sessionId: "sub-ap-2", pid: process.pid }, "ap-01", fleetPath, undefined, accounts);
+    assert.equal(leasedPreferred, null, "Subagente pidiendo preferredAccount='ap-01' debe ser rechazado");
+
+    const loaded = loadFleetState(fleetPath, accounts).fleet;
+    assert.equal(loaded["ap-01"]?.status, "libre");
+    assert.equal(loaded["ap-01"]?.tier, "vip");
+
+    // Verificar que un estado inicial limpio sin cuentas explícitas registra VIPs como tier 'vip'
+    const cleanInitial = createInitialFleetState();
+    assert.ok("ap-01" in cleanInitial.fleet, "createInitialFleetState() por defecto debe registrar ap-01");
+    assert.equal(cleanInitial.fleet["ap-01"]?.tier, "vip");
+
+    const cleanLoaded = loadFleetState(path.join(tmpDir, "nonexistent-fleet.json"));
+    assert.ok("ap-01" in cleanLoaded.fleet, "loadFleetState() en ruta inexistente debe registrar ap-01");
+    assert.equal(cleanLoaded.fleet["ap-01"]?.tier, "vip");
+  } finally {
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
