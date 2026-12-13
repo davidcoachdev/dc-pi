@@ -6,11 +6,23 @@ import { fetchJson, type FetchJsonOptions } from "../dc-http/dc-fetch.ts";
 export const DEFAULT_CLIPROXY_URL = "http://127.0.0.1:8317";
 export const DEFAULT_MGMT_KEY_FILE = path.join(os.homedir(), ".config/cliproxy/mgmt-key");
 
+export interface CliProxyReasoningLevel {
+  effort?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
 export interface CliProxyModelItem {
   id: string;
+  slug?: string;
+  display_name?: string;
   object?: string;
   created?: number;
   owned_by?: string;
+  supported_reasoning_levels?: (CliProxyReasoningLevel | string)[];
+  default_reasoning_level?: string;
+  context_window?: number;
+  max_tokens?: number;
   [key: string]: unknown;
 }
 
@@ -131,8 +143,28 @@ export class CliProxyClient {
     return this.getManagement<T>(`/auth-files/download?name=${query}`);
   }
 
-  /** Fetch raw model catalog from CLIProxy OpenAI-compatible endpoint (/v1/models). */
+  /** Fetch raw model catalog from CLIProxy OpenAI-compatible endpoint. Uses client_version=1 for rich reasoning/effort metadata. */
   async getModels(apiKey = "DC20DEV26CAPI#"): Promise<CliProxyModelItem[]> {
+    try {
+      const res = await fetchJson<any>(`${this.baseUrl}/v1/models?client_version=1`, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        timeoutMs: this.timeoutMs,
+      });
+      if (Array.isArray(res?.models) && res.models.length > 0) {
+        return res.models.map((m: any) => ({
+          ...m,
+          id: m.slug || m.id,
+        }));
+      }
+      if (Array.isArray(res?.data) && res.data.length > 0) {
+        return res.data;
+      }
+    } catch {
+      // Fallback below
+    }
+
     try {
       const res = await fetchJson<CliProxyModelsResponse>(`${this.baseUrl}/v1/models`, {
         headers: {
