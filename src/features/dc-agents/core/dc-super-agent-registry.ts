@@ -36,14 +36,17 @@ export class DcSuperAgentRegistry extends EventEmitter {
       id: "super_agent_86",
       name: "DC Super-Agent #86",
       role: "issue_resolver",
-      description: "Agente autónomo vigilante de Issues y comentarios en GitHub. Genera specs, corre TDD y resuelve problemas en worktrees aislados.",
+      description: "Agente autónomo vigilante de Issues y comentarios en GitHub. Genera specs, corre TDD y resuelve problemas en worktrees aislados coordinando enjambres efímeros.",
       eventTriggers: ["issue_opened", "issue_comment", "chat"],
       systemDirectives: [
-        "Enfocarse estrictamente en la resolución técnica del Issue asignado.",
+        "Operar como Supervisor de Enjambres: nunca ejecutar tareas de desarrollo pesadas monolíticamente.",
+        "Despachar subagentes efímeros (scout -> worker -> verify) mediante dc_ephemeral_batch_run para investigar, implementar y auditar.",
         "Trabajar en Git worktree aislado sin tocar el working tree del usuario.",
-        "Seguir TDD estricto y generar Pull Requests limpios.",
+        "Seguir TDD estricto y generar Pull Requests limpios con atribución técnica formal.",
       ],
       worktreeScope: "isolated_per_task",
+      executionModel: "swarm_supervisor",
+      swarmRoles: ["dc-odd-scout", "dc-odd-worker", "dc-odd-verify"],
       icon: "🤖",
     });
 
@@ -53,14 +56,17 @@ export class DcSuperAgentRegistry extends EventEmitter {
       id: "super_agent_99",
       name: "DC Super-Agent #99",
       role: "pr_inspector",
-      description: "Agente autónomo inspector de Pull Requests. Audita blast radius, corre suites de prueba y emite revisiones de código.",
+      description: "Agente autónomo inspector de Pull Requests. Audita blast radius, corre suites de prueba y emite revisiones de código coordinando subagentes de revisión especializada.",
       eventTriggers: ["pull_request", "pull_request_review", "chat"],
       systemDirectives: [
+        "Operar como Supervisor de Enjambres: orquestar subagentes auditores en paralelo (4R: risk, resilience, readability, reliability).",
         "Verificar cambios de código contra el estándar KISS y YAGNI.",
         "Ejecutar pruebas de regresión y comprobar no-ff y blast radius.",
-        "Emitir veredictos objetivos de aprobación o solicitud de cambios.",
+        "Emitir veredictos objetivos de aprobación o solicitud de cambios en GitHub.",
       ],
       worktreeScope: "repo",
+      executionModel: "swarm_supervisor",
+      swarmRoles: ["dc-lens-risk", "dc-lens-resilience", "dc-security-auditor"],
       icon: "🕵️‍♀️",
     });
   }

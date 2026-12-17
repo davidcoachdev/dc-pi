@@ -78,6 +78,7 @@ import dcApprovalExtension from "./features/dc-approval/index.ts";
 import dcIceExtension from "./features/dc-ice/index.ts";
 import dcTakeoverExtension from "./features/dc-takeover/index.ts";
 import dcControlSupervisorExtension from "./features/dc-control/index.ts";
+import dcTriageExtension from "./features/dc-triage/index.ts";
 
 export const profileDuelExtension = dcFaceExtension;
 export const dcFacesExtension = dcFaceExtension;
@@ -139,6 +140,7 @@ export {
   dcIceExtension,
   dcTakeoverExtension,
   dcControlSupervisorExtension,
+  dcTriageExtension,
 };
 
 export * from "./features/dc-engram/index.ts";
@@ -169,6 +171,7 @@ export * from "./features/dc-approval/index.ts";
 export * from "./features/dc-ice/index.ts";
 export * from "./features/dc-takeover/index.ts";
 export * from "./features/dc-control/index.ts";
+export * from "./features/dc-triage/index.ts";
 
 /**
  * Unified DC Studio Extension.
@@ -231,6 +234,7 @@ export function dcStudioExtension(pi: ExtensionAPI, ctx?: ExtensionContext): voi
     dcIceExtension,
     dcTakeoverExtension,
     dcControlSupervisorExtension,
+    dcTriageExtension,
     (api) => dcDialogsExtension(api, ctx),
   ];
 

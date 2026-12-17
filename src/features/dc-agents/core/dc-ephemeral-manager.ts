@@ -16,6 +16,7 @@ import type {
   DcTaxiTripRecord,
   DcAgentArchetype,
   DcArchetypeDefinition,
+  DcGrantedScope,
 } from "./dc-ephemeral-types.ts";
 import {
   DC_TOOL_PRESETS,
@@ -127,6 +128,12 @@ export function assembleLegoAgentPlan(options: DcEphemeralTaskOptions): Assemble
     }
   }
 
+  // Si grantedScope restringe a solo lectura, depurar herramientas de mutación
+  if (options.grantedScope?.readOnly) {
+    toolSet.delete("edit");
+    toolSet.delete("write");
+  }
+
   // Fallback si no hay herramientas
   if (toolSet.size === 0) {
     toolSet.add("read");
@@ -138,6 +145,17 @@ export function assembleLegoAgentPlan(options: DcEphemeralTaskOptions): Assemble
   // Directivas universales mínimas
   directiveSet.add("Usa exclusivamente las herramientas asignadas en tu toolset.");
   directiveSet.add("No supongas información no provista. Si necesitas una consulta externa al padre, usa subagent_parent_message con kind: 'query'.");
+
+  // Inyectar directivas de alcance Zero-Trust si están presentes
+  if (options.grantedScope?.readOnly) {
+    directiveSet.add("[Zero-Trust Scope] Modo estrictamente readOnly: prohibida cualquier mutación de archivos o configuraciones.");
+  }
+  if (options.grantedScope?.paths?.length) {
+    directiveSet.add(`[Zero-Trust Scope] Superficie de lectura/trabajo autorizada: ${options.grantedScope.paths.join(", ")}.`);
+  }
+  if (options.grantedScope?.forbiddenPaths?.length) {
+    directiveSet.add(`[Zero-Trust Scope] Rutas estrictamente prohibidas: ${options.grantedScope.forbiddenPaths.join(", ")}.`);
+  }
 
   // Inyectar guías operativas concisas de las herramientas asignadas (Lego Tool Guidelines)
   const activeBricks = new Set<string>();
@@ -264,45 +282,78 @@ export function validateBoundedWriterAdmission(
   task: string,
   seedContext?: string,
   tools?: string[],
+  grantedScope?: DcGrantedScope,
 ): BoundedWriterValidationResult {
   const hasMutationTools = tools?.some((t) => t === "write" || t === "edit" || t === "bash");
   if (!hasMutationTools) {
     return { valid: true };
   }
 
-  const combined = `${task}\n\n${seedContext || ""}`;
-  const match = combined.match(ALLOWED_EDIT_SURFACES_REGEX);
-  if (!match || match.index === undefined) {
+  // Si grantedScope está configurado como readOnly y tiene herramientas de mutación
+  if (grantedScope?.readOnly && tools?.some((t) => t === "write" || t === "edit")) {
     return {
       valid: false,
       reason:
-        "Error de Admisión de Worker (DC Studio): Todo subagente con herramientas de escritura ('write'/'edit') requiere especificar obligatoriamente el encabezado Markdown '## Allowed edit surfaces' en 'task' o 'seedContext' con las rutas relativas o globs autorizados (uno por línea). Esto previene sobreescrituras accidentales fuera de alcance.",
+        "Error de Admisión de Scope (DC Studio): El subagente tiene un 'grantedScope' de solo lectura (readOnly: true) pero posee herramientas de mutación ('write'/'edit').",
     };
   }
 
-  // Extraer las líneas de rutas posteriores al encabezado
-  const linesAfterHeading = combined.slice(match.index + match[0].length).split(/\r?\n/);
-  const surfaces: string[] = [];
-  for (const line of linesAfterHeading) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    if (/^#{1,6}\s/.test(trimmed)) break; // El siguiente encabezado Markdown cierra la sección
-    // Limpiar marcadores de lista o comillas inversas
-    const cleanPath = trimmed.replace(/^[-*+]\s+/, "").replace(/^`|`$/g, "").trim();
-    if (cleanPath) {
-      surfaces.push(cleanPath);
+  const combined = `${task}\n\n${seedContext || ""}`;
+  let surfaces: string[] = [];
+  const match = combined.match(ALLOWED_EDIT_SURFACES_REGEX);
+
+  if (!match || match.index === undefined) {
+    // Si no hay encabezado en el texto pero se proveyó grantedScope.paths válido, adoptarlo automáticamente
+    if (grantedScope?.paths && Array.isArray(grantedScope.paths) && grantedScope.paths.length > 0) {
+      surfaces = [...grantedScope.paths];
+    } else {
+      return {
+        valid: false,
+        reason:
+          "Error de Admisión de Worker (DC Studio): Todo subagente con herramientas de escritura ('write'/'edit') requiere especificar obligatoriamente el encabezado Markdown '## Allowed edit surfaces' en 'task' o 'seedContext' con las rutas relativas o globs autorizados (uno por línea). Esto previene sobreescrituras accidentales fuera de alcance.",
+      };
+    }
+  } else {
+    // Extraer las líneas de rutas posteriores al encabezado
+    const linesAfterHeading = combined.slice(match.index + match[0].length).split(/\r?\n/);
+    for (const line of linesAfterHeading) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (/^#{1,6}\s/.test(trimmed)) break; // El siguiente encabezado Markdown cierra la sección
+      // Limpiar marcadores de lista o comillas inversas
+      const cleanPath = trimmed.replace(/^[-*+]\s+/, "").replace(/^`|`$/g, "").trim();
+      if (cleanPath) {
+        surfaces.push(cleanPath);
+      }
+    }
+
+    if (surfaces.length === 0) {
+      if (grantedScope?.paths && Array.isArray(grantedScope.paths) && grantedScope.paths.length > 0) {
+        surfaces = [...grantedScope.paths];
+      } else {
+        return {
+          valid: false,
+          reason:
+            "Error de Admisión de Worker (DC Studio): La sección '## Allowed edit surfaces' está presente pero vacía. Debes listar al menos una ruta relativa o glob permitido.",
+        };
+      }
     }
   }
 
-  if (surfaces.length === 0) {
-    return {
-      valid: false,
-      reason:
-        "Error de Admisión de Worker (DC Studio): La sección '## Allowed edit surfaces' está presente pero vacía. Debes listar al menos una ruta relativa o glob permitido.",
-    };
-  }
-
   for (const surface of surfaces) {
+    // Comprobar si intersecta con forbiddenPaths de Zero-Trust prioritariamente
+    if (grantedScope?.forbiddenPaths && Array.isArray(grantedScope.forbiddenPaths)) {
+      for (const forbidden of grantedScope.forbiddenPaths) {
+        const cleanForbidden = forbidden.replace(/^\/+|\/+$/g, "");
+        if (surface === cleanForbidden || surface.startsWith(`${cleanForbidden}/`)) {
+          return {
+            valid: false,
+            reason: `Error de Admisión de Scope (DC Studio): La superficie autorizada '${surface}' viola la restricción Zero-Trust 'forbiddenPaths' ('${forbidden}').`,
+          };
+        }
+      }
+    }
+
     const segments = surface.split("/");
     if (!/^[a-zA-Z0-9_-]/.test(surface) || surface.includes("\\") ||
         segments.some((segment) => !segment || segment === "." || segment === "..") ||
@@ -386,8 +437,8 @@ export function prepareEphemeralAgent(
   // 1b. Compuerta de Admisión Bounded (Bounded Writer Admission Gate):
   // Si el subagente posee herramientas de mutación de código ('write' o 'edit'),
   // se exige obligatoriamente delimitar las superficies de edición en task o seedContext
-  // mediante el encabezado canónico '## Allowed edit surfaces'.
-  const admission = validateBoundedWriterAdmission(options.task, options.seedContext, tools);
+  // mediante el encabezado canónico '## Allowed edit surfaces' o declarativamente en grantedScope.
+  const admission = validateBoundedWriterAdmission(options.task, options.seedContext, tools, options.grantedScope);
   if (!admission.valid && options.enforceEditSurfaces !== false) {
     throw new Error(admission.reason);
   }
@@ -452,6 +503,9 @@ export function prepareEphemeralAgent(
     "",
     "## Directivas de Operación",
     ...legoPlan.directives.map((d, idx) => `${idx + 1}. ${d}`),
+    ...(admission.surfaces && !options.task.includes("## Allowed edit surfaces") && (tools.includes("write") || tools.includes("edit"))
+      ? ["", "## Allowed edit surfaces", ...admission.surfaces.map((s) => `- ${s}`)]
+      : []),
     "",
     ...(options.seedContext
       ? ["## Contexto Semilla (Seed Context)", options.seedContext, ""]
@@ -586,14 +640,14 @@ export function isolateSpecializedToolsForOrchestrator(pi: any): { removedCount:
     const specializedTools = new Set<string>();
     for (const tools of Object.values(DC_TOOL_PRESETS)) {
       for (const t of tools) {
-        if (t.startsWith("dc_") && t !== "dc_ephemeral_agent_run") {
+        if (t.startsWith("dc_") && t !== "dc_ephemeral_agent_run" && t !== "dc_triage_evaluate") {
           specializedTools.add(t);
         }
       }
     }
     for (const tools of Object.values(DC_TOOL_BRICKS)) {
       for (const t of tools) {
-        if (t.startsWith("dc_") && t !== "dc_ephemeral_agent_run") {
+        if (t.startsWith("dc_") && t !== "dc_ephemeral_agent_run" && t !== "dc_triage_evaluate") {
           specializedTools.add(t);
         }
       }
@@ -606,6 +660,9 @@ export function isolateSpecializedToolsForOrchestrator(pi: any): { removedCount:
     const parentTools = currentActive.filter((t) => !specializedTools.has(t));
     if (!parentTools.includes("dc_ephemeral_agent_run")) {
       parentTools.push("dc_ephemeral_agent_run");
+    }
+    if (currentActive.includes("dc_triage_evaluate") && !parentTools.includes("dc_triage_evaluate")) {
+      parentTools.push("dc_triage_evaluate");
     }
 
     const removedCount = currentActive.length - (parentTools.length - 1);

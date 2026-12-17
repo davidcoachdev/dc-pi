@@ -3,6 +3,7 @@ import {
   type DcSuperAgentDefinition,
   type DcSuperAgentEventHandler,
   type DcSuperAgentEventTrigger,
+  type DcSuperAgentExecutionModel,
 } from "./dc-super-agent-definition.ts";
 import { dcSuperAgentRegistry, type DcSuperAgentRegistry } from "./dc-super-agent-registry.ts";
 
@@ -16,6 +17,8 @@ export interface CreateSuperAgentOptions {
   systemDirectives?: string[];
   worktreeScope?: "isolated_per_task" | "repo" | "none";
   icon?: string;
+  executionModel?: DcSuperAgentExecutionModel;
+  swarmRoles?: string[];
   handler?: DcSuperAgentEventHandler;
   registry?: DcSuperAgentRegistry;
 }
@@ -81,6 +84,14 @@ export class DcSuperAgentFactory {
       throw new Error(`El identificador "${id}" ya está registrado (${existingById.name}).`);
     }
 
+    const directives = options.systemDirectives?.length
+      ? [...options.systemDirectives]
+      : [`Operar de forma autónoma según el rol especializado: ${role}`];
+
+    if (options.executionModel === "swarm_supervisor") {
+      directives.unshift("Operar como Supervisor de Enjambres: desglosar tareas complejas y coordinar subagentes efímeros concurrentes en paralelo.");
+    }
+
     const definition: DcSuperAgentDefinition = {
       agentNumber: options.agentNumber,
       id,
@@ -88,10 +99,10 @@ export class DcSuperAgentFactory {
       role,
       description,
       eventTriggers: uniqueTriggers,
-      systemDirectives: options.systemDirectives?.length
-        ? options.systemDirectives
-        : [`Operar de forma autónoma según el rol especializado: ${role}`],
+      systemDirectives: directives,
       worktreeScope,
+      ...(options.executionModel ? { executionModel: options.executionModel } : {}),
+      ...(options.swarmRoles?.length ? { swarmRoles: options.swarmRoles } : {}),
       ...(options.icon ? { icon: options.icon } : {}),
       ...(options.handler ? { handler: options.handler } : {}),
     };

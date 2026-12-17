@@ -2,6 +2,8 @@ import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-wo
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { openAgentsViewer } from "../../dc-agents/dc-agents.ts";
 import { loadSubagentsData, type SubagentExecutionTask, type AvailableAgentInfo } from "../../dc-agents/core/dc-agents-tasks.ts";
+import { getFleetStatusSummary } from "../../dc-agents/core/dc-taxi-dispatcher.ts";
+import { formatElapsedDuration } from "../providers/dc-taxi-provider.ts";
 import { DcSidebarCard, type DcSidebarCardOptions } from "../../../ui/dc-sidebar-card.ts";
 import { DcVStack } from "../../../ui/dc-vstack.ts";
 import { DcJustifiedRow } from "../views/dc-sidebar-body.ts";
@@ -102,29 +104,77 @@ export function createAgentsCard(
     render(width: number): string[] {
       const data = loadSubagentsData();
       const now = Date.now();
-      // Tareas que están corriendo ahora mismo O que finalizaron en los últimos 3 minutos
-      const activeTasks = data.executionTasks.filter(
-        (t) => t.status === "running" || now - t.createdAt < 3 * 60 * 1000
-      );
-      const runningCount = data.executionTasks.filter((t) => t.status === "running").length;
+
+      // 1. Telemetría viva de subagentes efímeros ocupando unidades en la Flota de Taxis
+      interface DisplayTaskItem {
+        agent: string;
+        label?: string;
+        model?: string;
+        status: "running" | "completed" | "failed";
+        plate?: string;
+        elapsed?: string;
+        createdAt?: number;
+      }
+
+      const unifiedTasks: DisplayTaskItem[] = [];
+
+      try {
+        const fleetSummary = getFleetStatusSummary();
+        for (const unit of fleetSummary.units) {
+          if (unit.status === "ocupado" && unit.passenger && unit.passenger.type !== "orchestrator") {
+            const p = unit.passenger;
+            unifiedTasks.push({
+              agent: p.agentName || "subagente efímero",
+              label: p.taskLabel,
+              model: p.model,
+              status: "running",
+              plate: p.plate,
+              elapsed: formatElapsedDuration(p.startedAt),
+              createdAt: p.startedAt,
+            });
+          }
+        }
+      } catch {
+        /* defensive */
+      }
+
+      // 2. Tareas de subagentes de Pi (nativas)
+      for (const t of data.executionTasks) {
+        if (t.status === "running" || now - t.createdAt < 3 * 60 * 1000) {
+          // Evitar duplicar si el agente efímero ya está listado por el taxi
+          const alreadyListed = unifiedTasks.some((u) => u.agent === t.agent && u.status === "running");
+          if (!alreadyListed) {
+            unifiedTasks.push({
+              agent: t.agent,
+              label: t.label,
+              model: t.model,
+              status: t.status === "running" ? "running" : t.status === "failed" ? "failed" : "completed",
+              createdAt: t.createdAt,
+            });
+          }
+        }
+      }
+
+      const runningCount = unifiedTasks.filter((t) => t.status === "running").length;
 
       // Si hideWhenEmpty está activado:
       // Ocultar si no hay tareas activas/corriendo actualmente
-      if (options?.hideWhenEmpty && activeTasks.length === 0) {
+      if (options?.hideWhenEmpty && unifiedTasks.length === 0) {
         return [];
       }
 
       const rows: Component[] = [];
 
       // Si hay ejecuciones reales activas o recientes:
-      if (activeTasks.length > 0) {
-        for (const t of activeTasks.slice(0, 5)) {
+      if (unifiedTasks.length > 0) {
+        for (const t of unifiedTasks.slice(0, 5)) {
           let glyph = bloodSoft("✓");
           let statusBadge = bloodWhite("[listo]");
 
           if (t.status === "running") {
             glyph = bloodBright("◐");
-            statusBadge = bloodBright(bold("[running]"));
+            const elapsedBadge = t.elapsed ? ` ${dim(t.elapsed)}` : "";
+            statusBadge = bloodBright(bold(`[running${elapsedBadge}]`));
           } else if (t.status === "failed") {
             glyph = bloodBright("✗");
             statusBadge = bloodBright("[falló]");
@@ -132,20 +182,21 @@ export function createAgentsCard(
 
           const modelSuffix = t.model ? ` ${dim("· " + (t.model.split("/").pop() || t.model))}` : "";
           const shortLabel = t.label ? ` ${dim(`(${t.label})`)}` : "";
+          const platePrefix = t.plate ? `${bloodSoft(`[${t.plate}]`)} ` : "";
 
           rows.push(
             new DcJustifiedRow(
-              `  ${glyph} ${bloodWhite(bold(t.agent))}${modelSuffix}${shortLabel}`,
+              `  ${glyph} ${platePrefix}${bloodWhite(bold(t.agent))}${modelSuffix}${shortLabel}`,
               `${statusBadge} `,
               () => openSubagentsView()
             )
           );
         }
 
-        if (activeTasks.length > 5) {
+        if (unifiedTasks.length > 5) {
           rows.push(
             new DcJustifiedRow(
-              `  ${dim(`... y ${activeTasks.length - 5} tareas más`)}`,
+              `  ${dim(`... y ${unifiedTasks.length - 5} tareas más`)}`,
               `${bloodBright("[gestor ↗]")} `,
               () => openSubagentsView()
             )
@@ -173,8 +224,8 @@ export function createAgentsCard(
       cardOptions.titleRight =
         runningCount > 0
           ? `${runningCount} running [↗]`
-          : activeTasks.length > 0
-          ? `${activeTasks.length} activos [↗]`
+          : unifiedTasks.length > 0
+          ? `${unifiedTasks.length} activos [↗]`
           : `${data.availableAgents.length} ready [↗]`;
 
       currentCard.options = cardOptions;

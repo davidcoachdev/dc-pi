@@ -17,6 +17,8 @@ export interface DcSuperAgentEventPayload {
 
 export type DcSuperAgentEventHandler = (event: DcSuperAgentEventPayload) => void | Promise<void>;
 
+export type DcSuperAgentExecutionModel = "swarm_supervisor" | "direct_worker";
+
 export interface DcSuperAgentDefinition {
   agentNumber: number; // e.g. 86, 99, 0
   id: string;          // e.g. "super_agent_86", "super_agent_99"
@@ -27,5 +29,7 @@ export interface DcSuperAgentDefinition {
   systemDirectives: string[];
   worktreeScope: "isolated_per_task" | "repo" | "none";
   icon?: string;
+  executionModel?: DcSuperAgentExecutionModel;
+  swarmRoles?: string[];
   handler?: DcSuperAgentEventHandler;
 }

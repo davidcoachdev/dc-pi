@@ -192,3 +192,60 @@ test("Behavior Bricks 'untrusted-data-boundary' y 'exit-code-gate': registrados 
   assert.ok(DC_BEHAVIOR_BRICKS["exit-code-gate"]);
   assert.ok(DC_BEHAVIOR_BRICKS["exit-code-gate"].includes("[exit code: N]"));
 });
+
+test("Context Slicing (grantedScope): modo readOnly depura herramientas de mutación y previene escritura", () => {
+  // 1. assembleLegoAgentPlan debe eliminar 'write' y 'edit' si readOnly es true
+  const plan = assembleLegoAgentPlan({
+    task: "Analiza el rendimiento del módulo",
+    tools: ["read", "write", "edit", "bash"],
+    grantedScope: {
+      readOnly: true,
+    },
+  });
+
+  assert.ok(plan.tools.includes("read"));
+  assert.ok(plan.tools.includes("bash"));
+  assert.ok(!plan.tools.includes("write"), "write no debe estar presente en modo readOnly");
+  assert.ok(!plan.tools.includes("edit"), "edit no debe estar presente en modo readOnly");
+  assert.ok(plan.directives.some((d) => d.includes("Modo estrictamente readOnly")));
+
+  // 2. validateBoundedWriterAdmission debe rechazar si readOnly es true pero se insiste en herramientas de mutación
+  const admission = validateBoundedWriterAdmission(
+    "Corrige error",
+    undefined,
+    ["edit"],
+    { readOnly: true },
+  );
+  assert.equal(admission.valid, false);
+  assert.ok(admission.reason?.includes("readOnly: true"));
+});
+
+test("Context Slicing (grantedScope): grantedScope.paths satisface admisión declarativa sin Markdown manual", () => {
+  const admission = validateBoundedWriterAdmission(
+    "Refactoriza utilidades de auth",
+    undefined,
+    ["edit", "write"],
+    {
+      paths: ["src/auth/jwt.ts", "src/auth/types.ts"],
+    },
+  );
+
+  assert.equal(admission.valid, true);
+  assert.deepEqual(admission.surfaces, ["src/auth/jwt.ts", "src/auth/types.ts"]);
+});
+
+test("Context Slicing (grantedScope): grantedScope.forbiddenPaths bloquea rutas sensibles", () => {
+  const admission = validateBoundedWriterAdmission(
+    "Ajusta configuraciones",
+    undefined,
+    ["edit"],
+    {
+      paths: ["src/config.ts", ".env", "package.json"],
+      forbiddenPaths: [".env", "package.json"],
+    },
+  );
+
+  assert.equal(admission.valid, false);
+  assert.ok(admission.reason?.includes("forbiddenPaths"));
+});
+
