@@ -88,83 +88,88 @@ export class DcChatMessengerPanel implements Component {
   }
 
   private refresh(): void {
-    this.threads = dcChatDatabase.listThreads();
-    const hasControl = this.threads.some((t) => t.id === "dc-control");
-    const hasAgent86 = this.threads.some((t) => t.id === "general-86");
-    const hasAgent99 = this.threads.some((t) => t.id === "general-99");
+    try {
+      this.threads = dcChatDatabase.listThreads();
+      const hasControl = this.threads.some((t) => t.id === "dc-control");
+      const hasAgent86 = this.threads.some((t) => t.id === "general-86");
+      const hasAgent99 = this.threads.some((t) => t.id === "general-99");
 
-    if (!hasControl) {
-      dcChatDatabase.upsertThread({
-        id: "dc-control",
-        title: "DC-Control • Centro de Mando",
-        participant: "dc_control",
-        unreadCount: 0,
-        updatedAt: Date.now() + 2000,
-      });
-      dcChatDatabase.addMessage({
-        id: `welcome-control-${Date.now()}`,
-        threadId: "dc-control",
-        sender: "dc_control",
-        senderRole: "agent",
-        incomingText: "Inicialización de la Torre de Control.",
-        replyText: "### 🎮 DC-Control Online\nConsulta aquí el estado de sesiones vivas, labs, o envía directivas globales al sistema.",
-        status: "sent",
-        timestamp: Date.now(),
-      });
-    }
+      if (!hasControl) {
+        dcChatDatabase.upsertThread({
+          id: "dc-control",
+          title: "DC-Control • Centro de Mando",
+          participant: "dc_control",
+          unreadCount: 0,
+          updatedAt: Date.now() + 2000,
+        });
+        dcChatDatabase.addMessage({
+          id: `welcome-control-${Date.now()}`,
+          threadId: "dc-control",
+          sender: "dc_control",
+          senderRole: "agent",
+          incomingText: "Inicialización de la Torre de Control.",
+          replyText: "### 🎮 DC-Control Online\nConsulta aquí el estado de sesiones vivas, labs, o envía directivas globales al sistema.",
+          status: "sent",
+          timestamp: Date.now(),
+        });
+      }
 
-    if (!hasAgent86) {
-      dcChatDatabase.upsertThread({
-        id: "general-86",
-        title: "Super-Agente #86 • Issues",
-        participant: "super_agent_86",
-        unreadCount: 0,
-        updatedAt: Date.now() + 1000,
-      });
-      dcChatDatabase.addMessage({
-        id: `welcome-86-${Date.now()}`,
-        threadId: "general-86",
-        sender: "super_agent_86",
-        senderRole: "agent",
-        incomingText: "Buzón de mensajería autónomo inicializado en SQLite.",
-        replyText: "Listo para supervisar y registrar réplicas de comentarios de GitHub. Puedes escribirme abajo.",
-        status: "sent",
-        timestamp: Date.now(),
-      });
-    }
+      if (!hasAgent86) {
+        dcChatDatabase.upsertThread({
+          id: "general-86",
+          title: "Super-Agente #86 • Issues",
+          participant: "super_agent_86",
+          unreadCount: 0,
+          updatedAt: Date.now() + 1000,
+        });
+        dcChatDatabase.addMessage({
+          id: `welcome-86-${Date.now()}`,
+          threadId: "general-86",
+          sender: "super_agent_86",
+          senderRole: "agent",
+          incomingText: "Buzón de mensajería autónomo inicializado en SQLite.",
+          replyText: "Listo para supervisar y registrar réplicas de comentarios de GitHub. Puedes escribirme abajo.",
+          status: "sent",
+          timestamp: Date.now(),
+        });
+      }
 
-    if (!hasAgent99) {
-      dcChatDatabase.upsertThread({
-        id: "general-99",
-        title: "Super-Agente #99 • PRs",
-        participant: "super_agent_99",
-        unreadCount: 0,
-        updatedAt: Date.now(),
-      });
-      dcChatDatabase.addMessage({
-        id: `welcome-99-${Date.now()}`,
-        threadId: "general-99",
-        sender: "super_agent_99",
-        senderRole: "agent",
-        incomingText: "Inspectora de Pull Requests en línea.",
-        replyText: "### 🕵️‍♀️ Super-Agente #99 (Quality Gate)\nAudito Blast Radius, suites de pruebas y cumplimiento KISS en PRs de GitHub.",
-        status: "sent",
-        timestamp: Date.now(),
-      });
-    }
+      if (!hasAgent99) {
+        dcChatDatabase.upsertThread({
+          id: "general-99",
+          title: "Super-Agente #99 • PRs",
+          participant: "super_agent_99",
+          unreadCount: 0,
+          updatedAt: Date.now(),
+        });
+        dcChatDatabase.addMessage({
+          id: `welcome-99-${Date.now()}`,
+          threadId: "general-99",
+          sender: "super_agent_99",
+          senderRole: "agent",
+          incomingText: "Inspectora de Pull Requests en línea.",
+          replyText: "### 🕵️‍♀️ Super-Agente #99 (Quality Gate)\nAudito Blast Radius, suites de pruebas y cumplimiento KISS en PRs de GitHub.",
+          status: "sent",
+          timestamp: Date.now(),
+        });
+      }
 
-    this.threads = dcChatDatabase.listThreads();
+      this.threads = dcChatDatabase.listThreads();
 
-    if (this.selectedThreadIndex >= this.threads.length) {
-      this.selectedThreadIndex = Math.max(0, this.threads.length - 1);
-    }
+      if (this.selectedThreadIndex >= this.threads.length) {
+        this.selectedThreadIndex = Math.max(0, this.threads.length - 1);
+      }
 
-    const currentThread = this.threads[this.selectedThreadIndex];
-    if (currentThread) {
-      this.messages = dcChatDatabase.getMessagesForThread(currentThread.id);
-      dcChatDatabase.markThreadRead(currentThread.id);
-    } else {
-      this.messages = [];
+      const currentThread = this.threads[this.selectedThreadIndex];
+      if (currentThread) {
+        this.messages = dcChatDatabase.getMessagesForThread(currentThread.id);
+        dcChatDatabase.markThreadRead(currentThread.id);
+      } else {
+        this.messages = [];
+      }
+    } catch {
+      this.threads = this.threads || [];
+      this.messages = this.messages || [];
     }
     this.autoScrollToBottom = true;
   }
