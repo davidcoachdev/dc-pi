@@ -32,7 +32,8 @@ export interface ChatMessageRecord {
  */
 export class DcChatDatabase {
   private static instance?: DcChatDatabase;
-  private db: DatabaseSync;
+  private db?: DatabaseSync;
+  private isClosed = false;
   private dbPath: string;
 
   constructor(customPath?: string) {
@@ -43,13 +44,7 @@ export class DcChatDatabase {
       this.dbPath = path.join(paths.dir, "chat.db");
     }
 
-    const dir = path.dirname(this.dbPath);
-    if (!fs.existsSync(dir)) {
-      try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-    }
-
-    this.db = new DatabaseSync(this.dbPath);
-    this.initSchema();
+    this.ensureOpen();
   }
 
   public static getInstance(): DcChatDatabase {
@@ -59,7 +54,21 @@ export class DcChatDatabase {
     return DcChatDatabase.instance;
   }
 
+  private ensureOpen(): DatabaseSync {
+    if (!this.db || this.isClosed) {
+      const dir = path.dirname(this.dbPath);
+      if (!fs.existsSync(dir)) {
+        try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+      }
+      this.db = new DatabaseSync(this.dbPath);
+      this.isClosed = false;
+      this.initSchema();
+    }
+    return this.db;
+  }
+
   private initSchema(): void {
+    if (!this.db) return;
     try {
       this.db.exec("PRAGMA journal_mode = WAL;");
       this.db.exec("PRAGMA synchronous = NORMAL;");
@@ -97,7 +106,7 @@ export class DcChatDatabase {
   }
 
   public upsertThread(thread: Omit<ChatThread, "unreadCount"> & { unreadCount?: number }): void {
-    const stmt = this.db.prepare(`
+    const stmt = this.ensureOpen().prepare(`
       INSERT INTO chat_threads (id, title, participant, repo_nwo, issue_number, unread_count, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
@@ -121,7 +130,7 @@ export class DcChatDatabase {
   }
 
   public listThreads(): ChatThread[] {
-    const stmt = this.db.prepare(`
+    const stmt = this.ensureOpen().prepare(`
       SELECT id, title, participant, repo_nwo as repoNwo, issue_number as issueNumber, unread_count as unreadCount, updated_at as updatedAt
       FROM chat_threads
       ORDER BY updated_at DESC
@@ -130,13 +139,15 @@ export class DcChatDatabase {
   }
 
   public addMessage(msg: ChatMessageRecord): void {
+    const db = this.ensureOpen();
+
     // 1. Asegurar o actualizar el hilo
-    const existingThreadStmt = this.db.prepare(`SELECT id, unread_count FROM chat_threads WHERE id = ?`);
+    const existingThreadStmt = db.prepare(`SELECT id, unread_count FROM chat_threads WHERE id = ?`);
     const existing = existingThreadStmt.get(msg.threadId) as { id: string; unread_count: number } | undefined;
     const currentUnread = existing?.unread_count ?? 0;
     const increment = msg.status === "pending_review" ? 1 : 0;
 
-    const upsertThreadStmt = this.db.prepare(`
+    const upsertThreadStmt = db.prepare(`
       INSERT INTO chat_threads (id, title, participant, unread_count, updated_at)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
@@ -155,7 +166,7 @@ export class DcChatDatabase {
     );
 
     // 2. Insertar mensaje
-    const stmt = this.db.prepare(`
+    const stmt = db.prepare(`
       INSERT INTO chat_messages (
         id, thread_id, sender, sender_role, incoming_text, quoted_text, reply_text, status, is_malicious, timestamp
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -176,7 +187,7 @@ export class DcChatDatabase {
   }
 
   public updateMessageStatus(id: string, status: ChatMessageRecord["status"], replyText?: string): void {
-    const stmt = this.db.prepare(`
+    const stmt = this.ensureOpen().prepare(`
       UPDATE chat_messages
       SET status = ?, reply_text = COALESCE(?, reply_text)
       WHERE id = ?
@@ -185,7 +196,7 @@ export class DcChatDatabase {
   }
 
   public getMessagesForThread(threadId: string, limit = 100): ChatMessageRecord[] {
-    const stmt = this.db.prepare(`
+    const stmt = this.ensureOpen().prepare(`
       SELECT
         id, thread_id as threadId, sender, sender_role as senderRole,
         incoming_text as incomingText, quoted_text as quotedText,
@@ -204,14 +215,16 @@ export class DcChatDatabase {
   }
 
   public markThreadRead(threadId: string): void {
-    const stmt = this.db.prepare(`UPDATE chat_threads SET unread_count = 0 WHERE id = ?`);
+    const stmt = this.ensureOpen().prepare(`UPDATE chat_threads SET unread_count = 0 WHERE id = ?`);
     stmt.run(threadId);
   }
 
   public close(): void {
     try {
-      this.db.close();
+      this.isClosed = true;
+      this.db?.close();
     } catch {}
+    this.db = undefined;
   }
 
   public static resetInstance(): void {
@@ -222,7 +235,20 @@ export class DcChatDatabase {
   }
 }
 
-export const dcChatDatabase = DcChatDatabase.getInstance();
+export function getDcChatDatabase(): DcChatDatabase {
+  return DcChatDatabase.getInstance();
+}
+
+export const dcChatDatabase: DcChatDatabase = new Proxy({} as DcChatDatabase, {
+  get(_target, prop, receiver) {
+    const instance = DcChatDatabase.getInstance();
+    const value = Reflect.get(instance, prop, receiver);
+    if (typeof value === "function") {
+      return value.bind(instance);
+    }
+    return value;
+  },
+});
 
 export function closeChatDatabase(): void {
   DcChatDatabase.resetInstance();
