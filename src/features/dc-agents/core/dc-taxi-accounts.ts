@@ -109,13 +109,14 @@ export const DEFAULT_VIP_ACCOUNTS: readonly string[] = [
   "ap01",
   "zerolimit",
   "mwapi",
+  "subq",
   "nvidia",
   "deepseek",
 ];
 
 export const VIP_ACCOUNTS: readonly string[] = DEFAULT_VIP_ACCOUNTS;
 
-const VIP_ACCOUNT_PATTERN = /^(?:cc[-_]?\d+|uc[-_]?\d+|ap[-_]?\d+|zerolimit.*|mwapi.*|nvidia.*|deepseek.*)$/i;
+const VIP_ACCOUNT_PATTERN = /^(?:cc[-_]?\d+|uc[-_]?\d+|ap[-_]?\d+|zerolimit.*|mwapi.*|subq.*|nvidia.*|deepseek.*)$/i;
 
 export function isVipAccount(account?: string): boolean {
   if (!account) return false;

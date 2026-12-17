@@ -20,6 +20,7 @@ import { scanRunningPiProcesses } from "../../dc-control/core/dc-process-scanner
 import { dcPrInspectorAgent } from "../../dc-agents/daemon/dc-pr-inspector-agent.ts";
 import { dcSuperAgentRegistry, type DcSuperAgentRegistry } from "../../dc-agents/core/dc-super-agent-registry.ts";
 import type { DcSuperAgentDefinition } from "../../dc-agents/core/dc-super-agent-definition.ts";
+import { dcNotifier } from "../../../integrations/dc-notify/dc-notifier.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -206,9 +207,11 @@ export class DcSuperAgentsSidebarCard implements Component {
     });
     this.tabsBar = new SubTabsBarWrapper(this.tabsComponent, CARD_CONTENT_X_OFFSET);
 
-    void checkGhBinary().then(() => {
-      if (!this.disposed) this.requestRender?.();
-    });
+    void checkGhBinary()
+      .then(() => {
+        if (!this.disposed) this.requestRender?.();
+      })
+      .catch(() => {});
 
     const onUpdate = () => {
       if (this.disposed) return;
@@ -441,9 +444,11 @@ export class DcSuperAgentsSidebarCard implements Component {
             cachedGhStatus = null;
             this.cachedHubStatus = null;
             this.lastProcScanAt = 0;
-            void checkGhBinary().then(() => {
-              if (!this.disposed) this.requestRender?.();
-            });
+            void checkGhBinary()
+              .then(() => {
+                if (!this.disposed) this.requestRender?.();
+              })
+              .catch(() => {});
             this.requestRender?.();
           }
         )
@@ -471,11 +476,26 @@ export class DcSuperAgentsSidebarCard implements Component {
           `  ${bloodSoft(bold("Daemon Hub:"))} ${hubStatusBadge}`,
           hubRunning ? `${greenBright("[Listo]")} ` : `${bloodBright("[Iniciar ▶]")} `,
           () => {
+            const ctx = getSidebarContext();
             this.cachedHubStatus = null;
-            void this.launcher.ensureDaemonRunning().then(() => {
-              this.cachedHubStatus = null;
-              if (!this.disposed) this.requestRender?.();
-            });
+            void this.launcher
+              .ensureDaemonRunning()
+              .then(() => {
+                this.cachedHubStatus = null;
+                if (!this.disposed) this.requestRender?.();
+              })
+              .catch((err: any) => {
+                if (ctx) {
+                  dcNotifier.notify(
+                    ctx,
+                    "Daemon Hub",
+                    `Error iniciando daemon hub: ${err?.message || String(err)}`,
+                    "error",
+                  );
+                }
+                this.cachedHubStatus = null;
+                if (!this.disposed) this.requestRender?.();
+              });
           }
         )
       );
@@ -536,10 +556,23 @@ export class DcSuperAgentsSidebarCard implements Component {
             `  ${bloodWhite("■ Detener Gateway Ingress")}`,
             `${bloodBright("[Detener]")} `,
             () => {
-              void dcControlDaemonManager.stop().then(() => {
-                if (!this.disposed) this.requestRender?.();
-                dcSupervisorBus.emit("session:state_changed", null as any, null as any);
-              });
+              const ctx = getSidebarContext();
+              void dcControlDaemonManager
+                .stop()
+                .then(() => {
+                  if (!this.disposed) this.requestRender?.();
+                  dcSupervisorBus.emit("session:state_changed", null as any, null as any);
+                })
+                .catch((err: any) => {
+                  if (ctx) {
+                    dcNotifier.notify(
+                      ctx,
+                      "DC Control",
+                      `Error deteniendo gateway: ${err?.message || String(err)}`,
+                      "error",
+                    );
+                  }
+                });
             }
           )
         );
@@ -549,12 +582,25 @@ export class DcSuperAgentsSidebarCard implements Component {
             `${bloodBright("[Reiniciar]")} `,
             () => {
               const ctx = getSidebarContext();
-              void dcControlDaemonManager.stop().then(async () => {
-                await dcControlDaemonManager.start(ctx);
-                if (!this.disposed) this.requestRender?.();
-                dcSupervisorBus.emit("session:state_changed", null as any, null as any);
-                this.scheduleTimer(() => this.requestRender?.(), 1000);
-              });
+              void dcControlDaemonManager
+                .stop()
+                .then(async () => {
+                  await dcControlDaemonManager.start(ctx);
+                  if (!this.disposed) this.requestRender?.();
+                  dcSupervisorBus.emit("session:state_changed", null as any, null as any);
+                  this.scheduleTimer(() => this.requestRender?.(), 1000);
+                })
+                .catch((err: any) => {
+                  if (ctx) {
+                    dcNotifier.notify(
+                      ctx,
+                      "DC Control",
+                      `Error reiniciando gateway: ${err?.message || String(err)}`,
+                      "error",
+                    );
+                  }
+                  if (!this.disposed) this.requestRender?.();
+                });
             }
           )
         );
@@ -565,11 +611,24 @@ export class DcSuperAgentsSidebarCard implements Component {
             `${greenBright("[Iniciar]")} `,
             () => {
               const ctx = getSidebarContext();
-              void dcControlDaemonManager.start(ctx).then(() => {
-                if (!this.disposed) this.requestRender?.();
-                dcSupervisorBus.emit("session:state_changed", null as any, null as any);
-                this.scheduleTimer(() => this.requestRender?.(), 1000);
-              });
+              void dcControlDaemonManager
+                .start(ctx)
+                .then(() => {
+                  if (!this.disposed) this.requestRender?.();
+                  dcSupervisorBus.emit("session:state_changed", null as any, null as any);
+                  this.scheduleTimer(() => this.requestRender?.(), 1000);
+                })
+                .catch((err: any) => {
+                  if (ctx) {
+                    dcNotifier.notify(
+                      ctx,
+                      "DC Control",
+                      `Error iniciando gateway: ${err?.message || String(err)}`,
+                      "error",
+                    );
+                  }
+                  if (!this.disposed) this.requestRender?.();
+                });
             }
           )
         );
@@ -712,9 +771,11 @@ export class DcSuperAgentsSidebarCard implements Component {
                 cachedGhStatus = null;
                 this.lastProcScanAt = 0;
                 this.cachedHubStatus = null;
-                void checkGhBinary().then(() => {
-                  if (!this.disposed) this.requestRender?.();
-                });
+                void checkGhBinary()
+                  .then(() => {
+                    if (!this.disposed) this.requestRender?.();
+                  })
+                  .catch(() => {});
                 this.requestRender?.();
               }
             )

@@ -181,7 +181,7 @@ test("dcTtsExtension registers /dc-tts command, shortcuts, and prevents duplicat
   assert.ok(shortcuts.has("alt+k"));
   assert.ok(shortcuts.has("alt+,"));
   assert.ok(shortcuts.has("alt+."));
-  assert.ok(shortcuts.has("alt+r"));
+  assert.ok(shortcuts.has("alt+shift+r"));
   assert.ok(shortcuts.has("alt+x"));
   assert.ok(shortcuts.has("alt+v"));
   assert.equal(events.get("agent_settled")?.length, 1);

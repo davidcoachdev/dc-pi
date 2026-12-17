@@ -151,7 +151,7 @@ function handleProcessExit(): void {
 
 export function extractAccountFromModelId(modelId?: string): string | undefined {
   if (!modelId) return undefined;
-  const match = modelId.match(/(?:^|\/|\b)(ac-?\d+|cc-?\d+|uc[-_]?\d+|ap[-_]?\d+|zerolimit|mwapi|nvidia|deepseek)(?:\/|\b|$)/i);
+  const match = modelId.match(/(?:^|\/|\b)(ac-?\d+|cc-?\d+|uc[-_]?\d+|ap[-_]?\d+|zerolimit|mwapi|subq|nvidia|deepseek)(?:\/|\b|$)/i);
   if (match) return match[1].toLowerCase();
   for (const part of modelId.split("/")) {
     const lower = part.trim().toLowerCase();
@@ -1404,7 +1404,7 @@ export default function dcAgentsExtension(
     knownFatalAccounts: KNOWN_FATAL_AUTH_ACCOUNTS,
   });
 
-  // Instalar el interceptor de buzón pasivo para subagentes en background (evita secuestro por triggerTurn)
+  // Mirror background subagent reports into the inbox without changing native delivery.
   installSubagentInboxInterceptor(AgentSession);
 
   // Registrar herramientas de agentes efímeros y buzón para el orquestador

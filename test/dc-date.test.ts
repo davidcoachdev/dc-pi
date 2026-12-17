@@ -6,11 +6,19 @@ import {
   isGeminiModelCandidate as isGeminiModel,
   detectGeminiVersionLabel,
   buildDcHarnessPromptBlock,
+  renderDcUniversalDirectives,
   DC_UNIVERSAL_DIRECTIVES_MARKER,
   GEMINI_FRONTIER_PROTOCOL_MARKER,
 } from "../src/features/dc-date/core/dc-frontier-directives.ts";
 import { appendDcSystemPromptOnce } from "../src/core/dc-append-system-prompt.ts";
 import dcDateExtension from "../src/features/dc-date/dc-date.ts";
+
+test("DC directives bound finite background waits without stopping intentional services", () => {
+  const prompt = renderDcUniversalDirectives();
+  assert.match(prompt, /`bash_background`.*`timeout -k 5s 120s <command>`/);
+  assert.match(prompt, /Leave intentional services running; bound the readiness check instead/);
+  assert.match(prompt, /On a timeout, diagnose from the exit notice or subagent result and continue independent work/);
+});
 
 test("dc-date: formatLocalDateIso returns YYYY-MM-DD", () => {
   const d = new Date(2026, 8, 25); // Sept 25, 2026
