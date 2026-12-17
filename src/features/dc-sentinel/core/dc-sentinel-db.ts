@@ -45,6 +45,23 @@ export function sentinelNoteFingerprint(note: Pick<SentinelNote, "project" | "pr
 }
 
 /**
+ * Normaliza y formatea una consulta para SQLite FTS5 trigrams.
+ * Si contiene múltiples términos, construye una consulta disyuntiva ('term1' OR 'term2')
+ * para permitir coincidencia flexible y ordenamiento por BM25, similar al resolver de Memory Cards.
+ */
+export function formatFtsQuery(query: string): string {
+  if (!query) return "";
+  const clean = query.trim();
+  const words = clean
+    .replace(/[^\w\s.-]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+  if (words.length <= 1) return clean;
+  return words.map((w) => `"${w.replace(/"/g, "")}"`).join(" OR ");
+}
+
+/**
  * Resuelve la ruta canónica del archivo SQLite de Sentinel.
  * Aísla por hash de raíz absoluta léxica, incluso bajo `dc-sentinela/.cache/`.
  * Nunca abre automáticamente los nombres históricos sin hash.
@@ -336,6 +353,31 @@ export class SentinelDatabase {
       WHEN old.actor = '[USER]' BEGIN
         INSERT INTO frames_user_fts(frames_user_fts, rowid, title, content)
         VALUES ('delete', old.id, old.title, old.content);
+      END;
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS procedures_fts USING fts5(
+        title, name, trigger_pattern, symptoms, preconditions,
+        tokenize='trigram',
+        content='procedures',
+        content_rowid='id'
+      );
+
+      CREATE TRIGGER IF NOT EXISTS procedures_fts_ai AFTER INSERT ON procedures BEGIN
+        INSERT INTO procedures_fts(rowid, title, name, trigger_pattern, symptoms, preconditions)
+        VALUES (new.id, new.title, new.name, new.trigger_pattern, new.symptoms, new.preconditions);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS procedures_fts_ad AFTER DELETE ON procedures BEGIN
+        INSERT INTO procedures_fts(procedures_fts, rowid, title, name, trigger_pattern, symptoms, preconditions)
+        VALUES ('delete', old.id, old.title, old.name, old.trigger_pattern, old.symptoms, old.preconditions);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS procedures_fts_au AFTER UPDATE ON procedures BEGIN
+        INSERT INTO procedures_fts(procedures_fts, rowid, title, name, trigger_pattern, symptoms, preconditions)
+        VALUES ('delete', old.id, old.title, old.name, old.trigger_pattern, old.symptoms, old.preconditions);
+
+        INSERT INTO procedures_fts(rowid, title, name, trigger_pattern, symptoms, preconditions)
+        VALUES (new.id, new.title, new.name, new.trigger_pattern, new.symptoms, new.preconditions);
       END;
     `);
   }
@@ -684,6 +726,7 @@ export class SentinelDatabase {
     }
 
     const cleanQuery = query.trim();
+    const ftsQuery = formatFtsQuery(cleanQuery);
 
     // 1. Intentar con FTS5 trigram
     try {
@@ -692,7 +735,7 @@ export class SentinelDatabase {
         JOIN notes n ON n.id = f.rowid
         WHERE notes_fts MATCH ?
       `;
-      const params: any[] = [cleanQuery];
+      const params: any[] = [ftsQuery];
 
       if (!options.includeDeleted) {
         sql += " AND n.deleted_at IS NULL";
@@ -709,7 +752,7 @@ export class SentinelDatabase {
         params.push(options.type);
       }
 
-      sql += " ORDER BY rank LIMIT ?";
+      sql += " ORDER BY bm25(notes_fts, 6.0, 1.0, 2.0, 5.0) LIMIT ?";
       params.push(limit);
 
       const rows = this.db.prepare(sql).all(...params) as any[];
@@ -884,6 +927,79 @@ export class SentinelDatabase {
       .prepare("SELECT * FROM procedures WHERE project = ? ORDER BY updated_at DESC")
       .all(p) as any[];
 
+    return rows.map((r) => ({
+      id: r.id,
+      project: r.project,
+      project_path: r.project_path ?? undefined,
+      name: r.name,
+      title: r.title,
+      triggerPattern: r.trigger_pattern,
+      symptoms: r.symptoms || "",
+      preconditions: r.preconditions || "",
+      steps: r.steps_json ? JSON.parse(r.steps_json) : [],
+      verificationCmd: r.verification_cmd || undefined,
+      successRate: r.success_rate,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  searchProcedures(
+    query: string,
+    options: {
+      project?: string;
+      limit?: number;
+    } = {},
+  ): SentinelProcedure[] {
+    const limit = options.limit ?? 10;
+    const project = options.project || this.currentProject;
+
+    if (!query || query.trim().length === 0) {
+      return this.listProcedures(project).slice(0, limit);
+    }
+
+    const cleanQuery = query.trim();
+    const ftsQuery = formatFtsQuery(cleanQuery);
+
+    try {
+      const sql = `
+        SELECT p.* FROM procedures_fts f
+        JOIN procedures p ON p.id = f.rowid
+        WHERE procedures_fts MATCH ?
+          AND p.project = ?
+        ORDER BY bm25(procedures_fts, 6.0, 4.0, 8.0, 2.0, 1.0)
+        LIMIT ?
+      `;
+      const rows = this.db.prepare(sql).all(ftsQuery, project, limit) as any[];
+      if (rows.length > 0) {
+        return rows.map((r) => ({
+          id: r.id,
+          project: r.project,
+          project_path: r.project_path ?? undefined,
+          name: r.name,
+          title: r.title,
+          triggerPattern: r.trigger_pattern,
+          symptoms: r.symptoms || "",
+          preconditions: r.preconditions || "",
+          steps: r.steps_json ? JSON.parse(r.steps_json) : [],
+          verificationCmd: r.verification_cmd || undefined,
+          successRate: r.success_rate,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        }));
+      }
+    } catch {
+      /* fallback a LIKE */
+    }
+
+    const fallbackSql = `
+      SELECT * FROM procedures
+      WHERE project = ? AND (title LIKE ? OR trigger_pattern LIKE ? OR name LIKE ?)
+      ORDER BY updated_at DESC
+      LIMIT ?
+    `;
+    const likeParam = `%${cleanQuery}%`;
+    const rows = this.db.prepare(fallbackSql).all(project, likeParam, likeParam, likeParam, limit) as any[];
     return rows.map((r) => ({
       id: r.id,
       project: r.project,

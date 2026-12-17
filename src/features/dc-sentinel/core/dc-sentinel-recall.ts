@@ -134,6 +134,53 @@ export function extractKeywords(text: string, minLength: number = 3): string[] {
 }
 
 /**
+ * Calcula la cobertura de activación (Activation Evidence Gate).
+ * Determina cuántos términos de la intención del usuario están presentes en la superficie
+ * de activación de la nota (título, topicKey, conceptos o triggers en procedimientos).
+ * Si la cobertura es 0 y la nota no provino directamente del grafo de archivos del prompt,
+ * se descarta como falso positivo léxico (BM25 incidental en el cuerpo del texto).
+ */
+export function calculateActivationCoverage(
+  intentKeywords: string[],
+  activationSurface: {
+    title?: string;
+    topicKey?: string;
+    concepts?: string[];
+    triggerPattern?: string;
+  },
+): { matchCount: number; matchedKeywords: string[]; coverageRatio: number } {
+  if (!intentKeywords || intentKeywords.length === 0) {
+    return { matchCount: 0, matchedKeywords: [], coverageRatio: 0 };
+  }
+
+  const surfaceTokens = [
+    activationSurface.title || "",
+    activationSurface.topicKey || "",
+    (activationSurface.concepts || []).join(" "),
+    activationSurface.triggerPattern || "",
+  ]
+    .join(" ")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9_-]/g, " ");
+
+  const matchedKeywords: string[] = [];
+  for (const kw of intentKeywords) {
+    const cleanKw = kw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (cleanKw.length >= 2 && surfaceTokens.includes(cleanKw)) {
+      matchedKeywords.push(kw);
+    }
+  }
+
+  return {
+    matchCount: matchedKeywords.length,
+    matchedKeywords,
+    coverageRatio: intentKeywords.length > 0 ? matchedKeywords.length / intentKeywords.length : 0,
+  };
+}
+
+/**
  * Calcula el puntaje de relevancia de una observación contra una lista de palabras clave.
  * Título tiene mayor peso (3x) que el contenido (1x).
  */
@@ -228,9 +275,46 @@ function performLocalRecall(
       const db = new SentinelDatabase(projectName, root);
       let dbResults: any[] = [];
       try {
-        const textResults = db.searchNotes(prompt, { limit: maxItems * 2 }).filter(recallSafe);
+        const rawTextResults = db.searchNotes(prompt, { limit: maxItems * 3 }).filter(recallSafe);
+        // Activation Evidence Gate: descartar notas que solo coincidan de pasada en el texto
+        const textResults = rawTextResults.filter((n) => {
+          const cov = calculateActivationCoverage(keywords, {
+            title: n.title,
+            topicKey: n.topicKey,
+            concepts: n.concepts,
+          });
+          return cov.matchCount > 0;
+        });
+
+        // 1.1 Canal Procedimental: recetas y procedimientos aprobados con triggers específicos
+        const procNotes: any[] = [];
+        try {
+          const procedures = db.searchProcedures(prompt, { project: projectName, limit: maxItems });
+          for (const p of procedures) {
+            const cov = calculateActivationCoverage(keywords, {
+              title: p.title,
+              triggerPattern: p.triggerPattern,
+            });
+            if (cov.matchCount > 0) {
+              const stepsFormatted = p.steps && p.steps.length > 0 ? p.steps.join(" -> ") : "Pasos definidos";
+              const verificationStr = p.verificationCmd ? ` [Verificar: ${p.verificationCmd}]` : "";
+              procNotes.push({
+                id: -(p.id ?? 1),
+                type: "procedure",
+                title: p.title || p.name,
+                content: `[Receta] Triggers: ${p.triggerPattern}. Pasos: ${stepsFormatted}${verificationStr}`,
+                scope: "project",
+                createdAt: p.createdAt,
+                _graphOrigin: "procedure",
+                status: p.verificationCmd ? "verified" : "active",
+              });
+            }
+          }
+        } catch {
+          /* best-effort si no hay procedures */
+        }
         
-        // 1.1 Exploración relacional por Grafo de Entidades (BFS Traversal a 2 saltos)
+        // 1.2 Exploración relacional por Grafo de Entidades (BFS Traversal a 2 saltos)
         const referencedFiles = extractReferencedFiles(prompt);
         const graphNotes: any[] = [];
         const seenNoteIds = new Set<number>(textResults.map((n) => n.id).filter((id): id is number => typeof id === "number"));
@@ -259,7 +343,7 @@ function performLocalRecall(
           }
         }
 
-        dbResults = [...graphNotes, ...textResults];
+        dbResults = [...procNotes, ...graphNotes, ...textResults];
       } finally {
         db.close();
       }
@@ -269,8 +353,11 @@ function performLocalRecall(
         const evaluatedItems = dbResults.map((n) => {
           const freshness = verifyItemFreshness(n, options.cwd);
           let baseScore = 5;
-          if (n._graphOrigin === "direct") baseScore = 8;
+          if (n._graphOrigin === "procedure") baseScore = 10;
+          else if (n._graphOrigin === "direct") baseScore = 8;
           else if (n._graphOrigin === "neighbor") baseScore = 6;
+          else if (n.status === "verified") baseScore = 7;
+          else if (n.status === "needs_review") baseScore = 3;
 
           return {
             item: {
@@ -280,8 +367,9 @@ function performLocalRecall(
               content: n.content,
               scope: n.scope || "project",
               score: freshness.isStale ? 1 : baseScore,
+              applicability: n.applicability,
               createdAt: n.createdAt,
-            },
+            } as SentinelRecallItem,
             isStale: freshness.isStale,
           };
         });
@@ -291,6 +379,15 @@ function performLocalRecall(
           if (a.isStale !== b.isStale) return a.isStale ? 1 : -1;
           return b.item.score - a.item.score;
         });
+
+        // Detección de ambigüedad si los primeros 2 items están en empate cercano
+        if (evaluatedItems.length >= 2 && !evaluatedItems[0].isStale && !evaluatedItems[1].isStale) {
+          const diff = Math.abs(evaluatedItems[0].item.score - evaluatedItems[1].item.score);
+          if (diff <= 1 && evaluatedItems[0].item.type !== evaluatedItems[1].item.type) {
+            evaluatedItems[0].item.applicability = "candidato-competidor";
+            evaluatedItems[1].item.applicability = "candidato-competidor";
+          }
+        }
 
         const topItems = evaluatedItems.slice(0, maxItems).map((e) => e.item);
         const formattedBlock = formatRecallPromptSection(topItems);
@@ -377,8 +474,45 @@ export async function performHybridRecall(
   }
 
   try {
-    // 1. Canal Léxico (FTS5 Trigram)
-    const lexicalNotes = db.searchNotes(prompt, { limit: maxItems * 3 }).filter(recallSafe);
+    // 1. Canal Léxico (FTS5 Trigram con Activation Gate)
+    const rawLexicalNotes = db.searchNotes(prompt, { limit: maxItems * 3 }).filter(recallSafe);
+    const lexicalNotes = rawLexicalNotes.filter((n) => {
+      const cov = calculateActivationCoverage(keywords, {
+        title: n.title,
+        topicKey: n.topicKey,
+        concepts: n.concepts,
+      });
+      return cov.matchCount > 0;
+    });
+
+    // 1.1 Canal Procedimental
+    const procNotes: SentinelNote[] = [];
+    try {
+      const procedures = db.searchProcedures(prompt, { project: projectName, limit: maxItems });
+      for (const p of procedures) {
+        const cov = calculateActivationCoverage(keywords, {
+          title: p.title,
+          triggerPattern: p.triggerPattern,
+        });
+        if (cov.matchCount > 0) {
+          const stepsFormatted = p.steps && p.steps.length > 0 ? p.steps.join(" -> ") : "Pasos definidos";
+          const verificationStr = p.verificationCmd ? ` [Verificar: ${p.verificationCmd}]` : "";
+          procNotes.push({
+            id: -(p.id ?? 1),
+            project: p.project,
+            type: "procedure",
+            glyph: "⚒",
+            title: p.title || p.name,
+            content: `[Receta Procedimental] Triggers: ${p.triggerPattern}. Pasos: ${stepsFormatted}${verificationStr}`,
+            scope: "project",
+            status: p.verificationCmd ? "verified" : "active",
+            createdAt: p.createdAt,
+          });
+        }
+      }
+    } catch {
+      /* best-effort */
+    }
 
     // 2. Canal de Grafo (BFS Traversal a 2 saltos)
     const referencedFiles = extractReferencedFiles(prompt);
@@ -430,6 +564,7 @@ export async function performHybridRecall(
     // 4. Fusión de Rangos Recíprocos (RRF con k=60)
     const fused = reciprocalRankFusion<SentinelNote>(
       [
+        { items: procNotes, weight: 1.8, name: "procedural" },
         { items: graphNotes, weight: 1.5, name: "graph" },
         { items: lexicalNotes, weight: 1.0, name: "lexical" },
         { items: semanticNotes, weight: 1.0, name: "semantic" },

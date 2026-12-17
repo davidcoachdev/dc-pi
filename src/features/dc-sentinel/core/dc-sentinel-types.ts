@@ -148,7 +148,7 @@ export interface SentinelNote {
   filesAffected?: string[];
   blastRadius?: SentinelBlastRadius;
   proofCount?: number;
-  status?: "active" | "proposal" | "superseded" | "archived";
+  status?: "active" | "proposal" | "superseded" | "archived" | "verified" | "needs_review";
   pinned?: boolean;
   expiresAt?: string;
   createdAt?: string;
