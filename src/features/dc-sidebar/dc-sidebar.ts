@@ -21,6 +21,7 @@ import { patchExtensionWidgets, wrapMountedWidgets } from "./runtime/dc-sidebar-
 import { SIDEBAR_TABS, type DcSidebarTabs } from "./views/dc-sidebar-tabs.ts";
 import { getSidebarTabs } from "./views/dc-sidebar-frame.ts";
 import { getSidebarPagedBody } from "./views/dc-sidebar-body.ts";
+import { clearProjectInfoCache } from "./providers/dc-project-provider.ts";
 
 export const ANCHOR_KEY = "dc-sidebar-anchor";
 const G_TUI = Symbol.for("dc.sidebar.tui-ref");
@@ -336,6 +337,36 @@ export default function dcSidebarExtension(pi: ExtensionAPI): void {
       handle.unref?.();
       startupTimers.push(handle);
     }
+  });
+
+  // Reactividad en tiempo real: al terminar herramientas o turnos, refrescar rama git y archivos en el sidebar
+  const requestSidebarFreshRender = () => {
+    try {
+      clearProjectInfoCache();
+      const tui = (globalThis as any)[G_TUI];
+      if (tui) {
+        invalidateLayout(tui);
+        tui.requestRender?.();
+      }
+    } catch {
+      /* defensive */
+    }
+  };
+
+  pi.on("tool_execution_end", (event: any) => {
+    const toolName = event?.toolName || event?.name;
+    // Si la herramienta ejecutada pudo modificar git o archivos (bash, edit, write, etc.)
+    if (!toolName || ["bash", "edit", "write", "dc_ephemeral_agent_run"].includes(toolName)) {
+      requestSidebarFreshRender();
+    }
+  });
+
+  pi.on("turn_end", () => {
+    requestSidebarFreshRender();
+  });
+
+  pi.on("agent_settled", () => {
+    requestSidebarFreshRender();
   });
 
   pi.on("session_shutdown", () => {

@@ -707,3 +707,37 @@ test("getProjectInfo caches results per cwd within TTL and refreshes on clearPro
   assert.notEqual(info3, info1, "clearProjectInfoCache must invalidate cached entry");
 });
 
+test("dcSidebarExtension triggers fresh render on tool_execution_end and turn_end", () => {
+  const handlers: Record<string, Function> = {};
+  const mockPi: Partial<ExtensionAPI> = {
+    registerShortcut: () => {},
+    registerCommand: () => {},
+    on: (event: string, handler: any) => {
+      handlers[event] = handler;
+    },
+  };
+
+  dcSidebarExtension(mockPi as ExtensionAPI);
+
+  assert.ok(typeof handlers["tool_execution_end"] === "function", "Must listen to tool_execution_end");
+  assert.ok(typeof handlers["turn_end"] === "function", "Must listen to turn_end");
+  assert.ok(typeof handlers["agent_settled"] === "function", "Must listen to agent_settled");
+
+  let renderCount = 0;
+  const G_TUI = Symbol.for("dc.sidebar.tui-ref");
+  (globalThis as any)[G_TUI] = {
+    requestRender: () => {
+      renderCount++;
+    },
+  };
+
+  handlers["tool_execution_end"]({ toolName: "bash" });
+  assert.equal(renderCount, 1, "tool_execution_end(bash) must trigger requestRender");
+
+  handlers["turn_end"]();
+  assert.equal(renderCount, 2, "turn_end must trigger requestRender");
+
+  (globalThis as any)[G_TUI] = undefined;
+});
+
+
