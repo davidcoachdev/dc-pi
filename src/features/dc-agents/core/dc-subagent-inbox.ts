@@ -100,14 +100,8 @@ function resolveAgentSessionProto(sessionCtor?: any): Record<string | symbol, an
   }
 }
 
-/**
- * Parchea AgentSession.prototype.sendCustomMessage para interceptar los mensajes de tipo
- * `gentle-agents.wake` o completions de subagentes en background.
- *
- * En lugar de ejecutar `triggerTurn: true` y secuestrar la terminal mientras el usuario
- * está en un turno interactivo o escribiendo, almacena el reporte en el `subagentInboxManager`,
- * emite un aviso visual sobrio (toast/notificación) y deposita el mensaje en el historial
- * con `triggerTurn: false`.
+/** Copies background subagent results into the inbox without changing native delivery.
+ * Gentle Pi owns wake coalescing, steering into active runs, and pending human decisions.
  */
 export function installSubagentInboxInterceptor(sessionCtor?: any): boolean {
   const proto = resolveAgentSessionProto(sessionCtor);
@@ -124,16 +118,6 @@ export function installSubagentInboxInterceptor(sessionCtor?: any): boolean {
   proto.sendCustomMessage = async function (message: any, options?: any) {
     const customType = String(message?.customType || "");
 
-    // 1. Interceptar el Wake agresivo de gentle-agents
-    if (customType === "gentle-agents.wake") {
-      // Ignorar el triggerTurn automático forzado del wake de gentle-pi
-      // para no secuestrar la terminal del usuario.
-      if (options?.triggerTurn) {
-        return;
-      }
-    }
-
-    // 2. Interceptar el resultado de un subagente (gentle-agents.result)
     if (customType === "gentle-agents.result") {
       const details = message?.details?.gentleAgents || message?.details || {};
       const taskId = String(details?.taskId || details?.task_id || `task-${Date.now()}`);
@@ -175,10 +159,6 @@ export function installSubagentInboxInterceptor(sessionCtor?: any): boolean {
         /* best-effort */
       }
 
-      // Si el autor original envió triggerTurn: true, degradarlo a triggerTurn: false
-      // para que el resultado se agregue al historial de mensajes sin interrumpir el hilo
-      const safeOptions = options ? { ...options, triggerTurn: false } : { triggerTurn: false };
-      return origSendCustomMessage.call(this, message, safeOptions);
     }
 
     return origSendCustomMessage.call(this, message, options);

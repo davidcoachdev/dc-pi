@@ -610,4 +610,24 @@ test("createMemoryVaultCard exposes idempotent dispose() and closes SentinelData
   assert.equal(closeCalls, 1);
 });
 
+test("DcSuperAgentsSidebarCard: el clic en Iniciar Gateway captura errores sin unhandled rejection", async () => {
+  const card = createSuperAgentsSidebarCard(() => {});
+  card.setActiveSubTab("config");
+  const lines = card.render(64).map(stripAnsi);
+  const startRowIdx = lines.findIndex((l) => l.includes("[Iniciar]"));
+  assert.ok(startRowIdx >= 0, "Debe existir la fila [Iniciar]");
+
+  const clickResult = card.handleMouse({
+    type: "click",
+    button: "left",
+    x: lines[startRowIdx]!.indexOf("[Iniciar]") + 2,
+    y: startRowIdx,
+  } as any);
+
+  assert.equal(clickResult?.handled, true);
+  // Esperar a que la promesa asíncrona de start() se resuelva en el catch
+  await new Promise((r) => setTimeout(r, 60));
+  card.dispose();
+});
+
 

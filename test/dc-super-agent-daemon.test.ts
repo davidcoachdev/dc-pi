@@ -14,14 +14,18 @@ process.env.HOME = home;
 process.env.XDG_CONFIG_HOME = path.join(home, "xdg");
 process.env.PI_CODING_AGENT_DIR = path.join(home, "pi");
 test.after(async () => {
-  const { getCollaboratorsDatabase } = await import("../src/features/dc-agents/daemon/dc-collaborators-db.ts");
-  getCollaboratorsDatabase().close();
-  fs.rmSync(home, { recursive: true, force: true });
+  try {
+    const { getCollaboratorsDatabase } = await import("../src/features/dc-agents/daemon/dc-collaborators-db.ts");
+    getCollaboratorsDatabase().close();
+  } catch {
+    /* defensive */
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("public daemon preserves one launch and records actual worker/delivery outcomes", async (t) => {
-  fs.mkdirSync(os.homedir(), { recursive: true });
-  const root = fs.mkdtempSync(path.join(os.homedir(), "daemon-fixture-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-fixture-"));
   const git = (...args: string[]) => childProcess.execFileSync("git", ["-C", root, ...args], { stdio: "ignore" });
   git("init", "-b", "main"); git("config", "user.name", "Fixture"); git("config", "user.email", "fixture@example.invalid");
   fs.writeFileSync(path.join(root, "tracked"), "base"); git("add", "."); git("commit", "-m", "fixture");
@@ -248,5 +252,10 @@ test("public daemon preserves one launch and records actual worker/delivery outc
       process.env.DC_GITHUB_WEBHOOK_SECRET = originalWebhookSecretEnv;
     }
     releaseWorker(); await shutdown({ reason: "reload" }); await manager.stop(); runInWorktreeMock.mock.restore(); spawnMock.mock.restore(); clock.mock.restore(); syncBuiltinESMExports(); mock.restoreAll();
+    try {
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch {
+      /* defensive */
+    }
   }
 });

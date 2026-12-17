@@ -14,6 +14,7 @@ import {
 import { isVipAccount, VIP_ACCOUNTS, discoverVipAccounts, discoverCpamAccounts } from "../src/features/dc-agents/core/dc-taxi-accounts.ts";
 import { resolveExecutionModel } from "../src/features/dc-agents/core/dc-effort-policy.ts";
 import dcAgentsExtension, { extractAccountFromModelId } from "../src/features/dc-agents/dc-agents.ts";
+import { getDcTaxisPaths } from "../src/core/dc-paths.ts";
 
 test("dc-taxi-vip: isVipAccount reconoce correctamente cc1..cc5, cuentas uc* y rechaza nan y falsos positivos", () => {
   assert.equal(isVipAccount("cc1"), true);
@@ -390,13 +391,13 @@ test("dc-taxi-vip: dc-agents no filtra listeners duplicados en process.on('exit'
 
 test("dc-taxi-vip: loadFleetState purga automáticamente unidades obsoletas (como asiento) que ya no son CPAM ni VIPs", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-purge-stale-fleet-"));
-  const fleetPath = path.join(tmpDir, "fleet.json");
   const agentDir = path.join(tmpDir, "agent");
   fs.mkdirSync(agentDir, { recursive: true });
   const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
 
   try {
     process.env.PI_CODING_AGENT_DIR = agentDir;
+    const fleetPath = getDcTaxisPaths().fleetState;
     fs.writeFileSync(
       path.join(agentDir, "models.json"),
       JSON.stringify({
@@ -768,6 +769,57 @@ test("dc-taxi-vip: cuentas con prefijo ap (ej. ap-01) son VIP, se descubren y lo
     } else {
       process.env.PI_CODING_AGENT_DIR = prevAgentDir;
     }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("dc-taxi-vip: subq es cuenta VIP, se extrae del modelId y los subagentes no pueden arrendarla", () => {
+  assert.equal(isVipAccount("subq"), true);
+  assert.equal(isVipAccount("SUBQ"), true);
+  assert.equal(extractAccountFromModelId("subq/subq-savant-latest"), "subq");
+  assert.equal(extractAccountFromModelId("subq/subq-savant-1.4"), "subq");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-taxi-subq-test-"));
+  const fleetPath = path.join(tmpDir, "dc-taxis.json");
+  const accounts = ["ac-01", "subq"];
+  try {
+    saveFleetState(
+      {
+        fleet: {
+          "ac-01": {
+            account: "ac-01",
+            status: "ocupado" as const,
+            tier: "standard" as const,
+            passenger: {
+              type: "subagent" as const,
+              sessionId: "other-sess",
+              pid: process.pid,
+              startedAt: Date.now(),
+              heartbeatAt: Date.now(),
+            },
+          },
+          subq: {
+            account: "subq",
+            status: "libre" as const,
+            tier: "vip" as const,
+            passenger: null,
+          },
+        },
+        lastUpdated: Date.now(),
+      },
+      fleetPath,
+    );
+
+    const leasedAuto = leaseTaxi({ type: "subagent", sessionId: "sub-sq-1", pid: process.pid }, undefined, fleetPath, undefined, accounts);
+    assert.equal(leasedAuto, null, "Flota estándar agotada: subagente NO debe recibir subq");
+
+    const leasedPreferred = leaseTaxi({ type: "subagent", sessionId: "sub-sq-2", pid: process.pid }, "subq", fleetPath, undefined, accounts);
+    assert.equal(leasedPreferred, null, "Subagente pidiendo preferredAccount='subq' debe ser rechazado");
+
+    const loaded = loadFleetState(fleetPath, accounts).fleet;
+    assert.equal(loaded.subq?.status, "libre");
+    assert.equal(loaded.subq?.tier, "vip");
+  } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

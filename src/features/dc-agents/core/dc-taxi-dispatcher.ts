@@ -372,8 +372,10 @@ export function loadFleetState(
 
     const fleet: Record<string, DcTaxiUnit> = { ...parsed.fleet };
 
-    // Solo sincronizar cuentas automáticas si no se pasaron cuentas explícitas
-    if (!defaultAccounts || defaultAccounts.length === 0) {
+    const isGlobalFleet = fleetPath === getDcTaxisPaths().fleetState;
+
+    // Solo sincronizar cuentas automáticas de CPAM/VIPs si no se pasaron cuentas explícitas y es la flota global
+    if ((!defaultAccounts || defaultAccounts.length === 0) && isGlobalFleet) {
       const discovered = discoverCpamAccounts();
       const discoveredSet = new Set(discovered);
       for (const ac of discovered) {
@@ -398,6 +400,12 @@ export function loadFleetState(
           if (!unit || unit.status !== "ocupado") {
             delete fleet[unitKey];
           }
+        }
+      }
+    } else if (defaultAccounts && defaultAccounts.length > 0) {
+      for (const ac of defaultAccounts) {
+        if (!fleet[ac]) {
+          fleet[ac] = { account: ac, status: "libre", passenger: null, tier: "standard" };
         }
       }
     }

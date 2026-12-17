@@ -89,67 +89,49 @@ test("dc-subagent-inbox: duplicate completion preserves rich report and read sta
   } finally { unsubscribe(); subagentInboxManager.clear(); }
 });
 
-test("dc-subagent-inbox: intercepta gentle-agents.wake suprimiendo triggerTurn: true", async () => {
-  const agentSessionModule = await import("@earendil-works/pi-coding-agent");
-  const proto = agentSessionModule.AgentSession.prototype;
-
-  let underlyingExecuted = false;
-  let receivedOptions: any = undefined;
-  let receivedMessage: any = undefined;
-
-  // Asegurar desinstalación previa para estado limpio
-  uninstallSubagentInboxInterceptor(agentSessionModule.AgentSession);
-
-  // Asignar implementación base
-  proto.sendCustomMessage = async function (msg: any, opts: any): Promise<void> {
-    underlyingExecuted = true;
-    receivedMessage = msg;
-    receivedOptions = opts;
-  };
-
-  // Instalar el interceptor sobre esta base
-  installSubagentInboxInterceptor(agentSessionModule.AgentSession);
-
-  // 1. Probar que gentle-agents.wake con triggerTurn: true no llega a la base
-  underlyingExecuted = false;
-  await proto.sendCustomMessage.call(
-    {} as any,
-    { customType: "gentle-agents.wake", content: "Review output", display: false, details: undefined },
-    { triggerTurn: true, deliverAs: "steer" },
-  );
-
-  assert.equal(underlyingExecuted, false, "El wake agresivo con triggerTurn: true debe ser suprimido");
-
-  // 2. Probar que gentle-agents.result degrada triggerTurn: true a triggerTurn: false
-  subagentInboxManager.clear();
-  underlyingExecuted = false;
-
-  await proto.sendCustomMessage.call(
-    {} as any,
-    {
-      customType: "gentle-agents.result",
-      content: "Tarea en background terminada",
+for (const origin of ["gentle-jobs.notice", "gentle-agents.result"] as const) {
+  test(`forwards the native ${origin} delivery and its idle wake unchanged`, async () => {
+    const deliveries: unknown[] = [];
+    class Session {
+      async sendCustomMessage(message: unknown, options?: unknown) {
+        deliveries.push({ message, options });
+      }
+    }
+    const session = new Session();
+    const notice = {
+      customType: origin,
+      content: "Background work finished",
       display: true,
-      details: {
-        gentleAgents: {
-          taskId: "task-bg-999",
-          agent: "dc-odd-worker",
-          label: "Indexar repositorio",
-          status: "completed",
-        },
-      },
-    },
-    { triggerTurn: true },
-  );
+      details: { gentleAgents: { taskId: "task-bg-999", agent: "dc-odd-worker", status: "completed" } },
+    };
+    const wake = { customType: "gentle-agents.wake", content: "Review output", display: false };
+    const wakeOptions = { triggerTurn: true, deliverAs: "steer" };
+    subagentInboxManager.clear();
+    assert.equal(installSubagentInboxInterceptor(Session), true);
+    try {
+      await session.sendCustomMessage(notice);
+      assert.deepEqual(deliveries, [{ message: notice, options: undefined }]);
+      await session.sendCustomMessage(wake, wakeOptions);
+      assert.deepEqual(deliveries, [
+        { message: notice, options: undefined },
+        { message: wake, options: wakeOptions },
+      ]);
 
-  assert.equal(underlyingExecuted, true, "El resultado sí debe enviarse a la base");
-  assert.equal(receivedOptions?.triggerTurn, false, "triggerTurn debe ser degradado a false");
-  assert.equal(receivedMessage?.customType, "gentle-agents.result");
-
-  const deposited = subagentInboxManager.get("task-bg-999");
-  assert.ok(deposited, "El reporte debe guardarse en el buzón pasivo");
-  assert.equal(deposited?.agent, "dc-odd-worker");
-  assert.equal(deposited?.status, "completed");
-
-  uninstallSubagentInboxInterceptor(agentSessionModule.AgentSession);
-});
+      const steerOptions = { triggerTurn: true, deliverAs: "steer" };
+      await session.sendCustomMessage(notice, steerOptions);
+      assert.deepEqual(deliveries.slice(2), [{ message: notice, options: steerOptions }]);
+      if (origin === "gentle-agents.result") {
+        const report = subagentInboxManager.get("task-bg-999");
+        assert.equal(report?.agent, "dc-odd-worker");
+        assert.equal(report?.status, "completed");
+        assert.equal(report?.outcomeText, notice.content);
+        assert.equal(subagentInboxManager.list().length, 1);
+      } else {
+        assert.equal(subagentInboxManager.list().length, 0);
+      }
+    } finally {
+      uninstallSubagentInboxInterceptor(Session);
+      subagentInboxManager.clear();
+    }
+  });
+}

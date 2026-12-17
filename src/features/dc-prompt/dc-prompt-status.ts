@@ -137,10 +137,11 @@ export function buildPromptStatusLine(
     let displayModelId = modelId;
     const isZerolimitProvider = model?.provider?.toLowerCase() === "zerolimit";
     const isMwapiProvider = model?.provider?.toLowerCase() === "mwapi";
+    const isSubqProvider = model?.provider?.toLowerCase() === "subq";
     const isNvidiaProvider = model?.provider?.toLowerCase() === "nvidia";
     const isDeepseekProvider = model?.provider?.toLowerCase() === "deepseek";
-    const hasAccountPrefix = /(?:^|\/)(?:ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit|mwapi|nvidia|deepseek)(?:\/|$)/i.test(displayModelId);
-    if (!isZerolimitProvider && !isMwapiProvider && !isNvidiaProvider && !isDeepseekProvider && !hasAccountPrefix) {
+    const hasAccountPrefix = /(?:^|\/)(?:ac-?\d+|cc-?\d+|uc[-_]?\d+|zerolimit|mwapi|subq|nvidia|deepseek)(?:\/|$)/i.test(displayModelId);
+    if (!isZerolimitProvider && !isMwapiProvider && !isSubqProvider && !isNvidiaProvider && !isDeepseekProvider && !hasAccountPrefix) {
       try {
         const sessionId = ctx.sessionManager?.getSessionId?.();
         const fleetSummary = getFleetStatusSummary();
