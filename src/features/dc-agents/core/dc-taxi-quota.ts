@@ -219,21 +219,27 @@ function parseQuotaPayloadCore(
   if (gemini5hPct === null && generic5hPct !== null) gemini5hPct = generic5hPct;
   if (geminiWeeklyPct === null && genericWeeklyPct !== null) geminiWeeklyPct = genericWeeklyPct;
 
+  const hasOnlyClaude = recognizedCount > 0 && claude5hPct !== null && gemini5hPct === null && generic5hPct === null;
+
   const finalGemini5h = strict
     ? gemini5hPct
-    : gemini5hPct !== null
-      ? gemini5hPct
-      : generic5hPct !== null
-        ? generic5hPct
-        : 100;
+    : hasOnlyClaude
+      ? null
+      : gemini5hPct !== null
+        ? gemini5hPct
+        : generic5hPct !== null
+          ? generic5hPct
+          : 100;
 
   const finalGeminiWeekly = strict
     ? geminiWeeklyPct
-    : geminiWeeklyPct !== null
-      ? geminiWeeklyPct
-      : genericWeeklyPct !== null
-        ? genericWeeklyPct
-        : 100;
+    : hasOnlyClaude
+      ? null
+      : geminiWeeklyPct !== null
+        ? geminiWeeklyPct
+        : genericWeeklyPct !== null
+          ? genericWeeklyPct
+          : 100;
 
   return {
     gemini5hPct: finalGemini5h,

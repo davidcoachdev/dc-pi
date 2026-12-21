@@ -326,6 +326,57 @@ async function fetchCodexData(
   return { rows, resetCredits, limitReached };
 }
 
+/** Extrae filas de cuota de Claude leyendo señales unificadas de rate limit desde CLIProxy management API. */
+async function fetchClaudeRows(
+  authIndex: string,
+  prefix: string,
+  rawMeta?: Record<string, unknown>,
+): Promise<QuotaRow[]> {
+  let signals = (rawMeta?.quota as any)?.signals as Record<string, string> | undefined;
+
+  if (!signals || Object.keys(signals).length === 0) {
+    try {
+      const data = await cliProxyClient.getAuthFiles();
+      const f = (data.files || []).find(
+        (x: any) => x.auth_index === authIndex || (x.id && x.id.includes("claude")),
+      ) as any;
+      if (f?.quota?.signals) {
+        signals = f.quota.signals;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const rows: QuotaRow[] = [];
+  if (signals) {
+    const util5h = signals["Anthropic-Ratelimit-Unified-5h-Utilization"];
+    const reset5h = signals["Anthropic-Ratelimit-Unified-5h-Reset"];
+    const util7d = signals["Anthropic-Ratelimit-Unified-7d-Utilization"];
+    const reset7d = signals["Anthropic-Ratelimit-Unified-7d-Reset"];
+
+    if (util5h !== undefined) {
+      const remainingPct = Math.max(0, Math.min(100, Math.round((1 - parseFloat(util5h)) * 1000) / 10));
+      rows.push({
+        label: normalizeCliProxyName("Claude 5h", prefix),
+        pctLeft: remainingPct,
+        resetMs: reset5h ? parseInt(reset5h, 10) * 1000 - Date.now() : null,
+      });
+    }
+
+    if (util7d !== undefined) {
+      const remainingPct = Math.max(0, Math.min(100, Math.round((1 - parseFloat(util7d)) * 1000) / 10));
+      rows.push({
+        label: normalizeCliProxyName("Claude Weekly", prefix),
+        pctLeft: remainingPct,
+        resetMs: reset7d ? parseInt(reset7d, 10) * 1000 - Date.now() : null,
+      });
+    }
+  }
+
+  return rows;
+}
+
 /** Consulta opcional al bridge local de cuotas :8325 */
 export async function fetchBridgeQuota(prefix: string): Promise<QuotaRow[] | null> {
   try {
@@ -356,13 +407,13 @@ export async function fetchBridgeQuota(prefix: string): Promise<QuotaRow[] | nul
       };
     });
 
-    // Si la respuesta del bridge contiene entradas de Claude pero ninguna de Gemini (típico de Antigravity),
-    // reflejar de forma transparente la cuota compartida también bajo la etiqueta de Gemini
-    // para que el desarrollador vea explícitamente el porcentaje disponible de Gemini.
+    // Si la respuesta del bridge contiene entradas de Claude pero ninguna de Gemini (típico de Antigravity compartido),
+    // reflejar de forma transparente la cuota compartida solo si el prefijo NO es una cuenta pura de Claude (como ap-01)
     const hasClaude = rows.some((r) => r.label.toLowerCase().includes("claude"));
     const hasGemini = rows.some((r) => r.label.toLowerCase().includes("gemini"));
+    const isPureClaudeAccount = prefix.toLowerCase().startsWith("ap");
 
-    if (hasClaude && !hasGemini) {
+    if (hasClaude && !hasGemini && !isPureClaudeAccount) {
       const claudeRows = rows.filter((r) => r.label.toLowerCase().includes("claude"));
       for (const cr of claudeRows) {
         rows.push({
@@ -423,6 +474,8 @@ export async function fetchAccountQuotaRows(
         const chatgptAccountId = raw.id_token?.chatgpt_account_id;
         const codexRes = await fetchCodexData(authIndex, chatgptAccountId);
         return codexRes.rows;
+      } else if (provider === "claude" || provider === "anthropic") {
+        return await fetchClaudeRows(authIndex, normPrefix, raw);
       }
       return [];
     },
