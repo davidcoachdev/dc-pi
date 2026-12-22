@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { cliProxyClient, type CliProxyModelItem } from "../../../integrations/dc-cliproxy/dc-cliproxy-client.ts";
+import {
+  cliProxyClient,
+  type CliProxyModelDefinition,
+  type CliProxyModelItem,
+} from "../../../integrations/dc-cliproxy/dc-cliproxy-client.ts";
 import {
   resolveRecommendedContextWindow,
   resolveSafeMaxTokens,
@@ -82,7 +86,7 @@ export function formatModelDisplayName(modelId: string, rawDisplayName?: string)
   if (parts.length > 1) {
     const prefix = parts[0].toUpperCase();
     if (rawDisplayName) {
-      const clean = rawDisplayName.replace(/^(?:ac-?\d+|cc-?\d+|uc[-_]?\d+)\s*[·\-\/]\s*/i, "").trim();
+      const clean = rawDisplayName.replace(/^(?:ac-?\d+|ap-?\d+|cc-?\d+|uc[-_]?\d+)\s*[·\-\/]\s*/i, "").trim();
       return `${prefix} · ${clean}`;
     }
     const rest = parts.slice(1).join("/");
@@ -120,6 +124,73 @@ export function sortModelsConsistently<T extends { id: string }>(models: T[]): T
   });
 }
 
+function getBaseModelId(modelId: string): string {
+  const slashIndex = modelId.indexOf("/");
+  return slashIndex >= 0 ? modelId.slice(slashIndex + 1) : modelId;
+}
+
+function hasClaudeModel(rawList: CliProxyModelItem[]): boolean {
+  return rawList.some((m) => m.id && getBaseModelId(m.id).toLowerCase().startsWith("claude-"));
+}
+
+function buildClaudeDefMap(definitions: CliProxyModelDefinition[]): Map<string, CliProxyModelDefinition> {
+  const map = new Map<string, CliProxyModelDefinition>();
+  for (const def of definitions) {
+    if (def?.id) {
+      map.set(def.id.toLowerCase(), def);
+    }
+  }
+  return map;
+}
+
+async function fetchClaudeDefMap(
+  client: typeof cliProxyClient,
+  rawList: CliProxyModelItem[],
+): Promise<Map<string, CliProxyModelDefinition>> {
+  if (!hasClaudeModel(rawList) || typeof client.getModelDefinitions !== "function") {
+    return new Map();
+  }
+  try {
+    const definitions = await client.getModelDefinitions("claude");
+    return Array.isArray(definitions) ? buildClaudeDefMap(definitions) : new Map();
+  } catch {
+    return new Map();
+  }
+}
+
+function applyClaudeModelDefinition(
+  raw: CliProxyModelItem,
+  defMap?: Map<string, CliProxyModelDefinition>,
+): { raw: CliProxyModelItem; definition?: CliProxyModelDefinition } {
+  if (!defMap || defMap.size === 0 || !raw.id) {
+    return { raw };
+  }
+  const baseId = getBaseModelId(raw.id).toLowerCase();
+  if (!baseId.startsWith("claude-")) {
+    return { raw };
+  }
+  const def = defMap.get(baseId);
+  if (!def) {
+    return { raw };
+  }
+
+  const merged: CliProxyModelItem = { ...raw };
+  if (typeof def.context_length === "number" && Number.isFinite(def.context_length) && def.context_length > 0) {
+    merged.context_window = def.context_length;
+  }
+  if (
+    typeof def.max_completion_tokens === "number" &&
+    Number.isFinite(def.max_completion_tokens) &&
+    def.max_completion_tokens > 0
+  ) {
+    merged.max_tokens = def.max_completion_tokens;
+  }
+  if (!merged.display_name && def.display_name) {
+    merged.display_name = def.display_name;
+  }
+  return { raw: merged, definition: def };
+}
+
 /**
  * Determina con precisión si un modelo de CLIProxy soporta razonamiento / effort.
  * Da soporte prioritario a cuentas CC (CloudCode / Codex), Gemini Antigravity, O-series y Claude.
@@ -131,15 +202,67 @@ export function isReasoningModel(id: string, raw?: CliProxyModelItem): boolean {
   if (Array.isArray(raw?.supported_reasoning_levels) && raw.supported_reasoning_levels.length > 0) {
     return true;
   }
-  return /thinking|reasoning|opus|o1|o3|o4|gemini|flash|argon|hydrogen|carbon|tiered|gpt-5|gpt-6|codex|astra|sol|luna|terra|sonar/i.test(id);
+  return /thinking|reasoning|opus|sonnet-(?:4|5)|fable-5|haiku-(?:4-5|5-5)|o1|o3|o4|gemini|flash|argon|hydrogen|carbon|tiered|gpt-5|gpt-6|codex|astra|sol|luna|terra|sonar/i.test(id);
 }
 
 /**
  * Convierte un item de /v1/models de CLIProxy a la estructura de ModelItem de Pi.
  */
-export function convertCliProxyToModelItem(raw: CliProxyModelItem, provider = "cpam"): ModelItem {
+export function convertCliProxyToModelItem(
+  raw: CliProxyModelItem,
+  provider = "cpam",
+  claudeDef?: CliProxyModelDefinition,
+): ModelItem {
   const id = raw.id;
-  const isReasoning = isReasoningModel(id, raw);
+  let isReasoning: boolean;
+  let thinkingLevelMap: Record<string, string | null>;
+
+  if (claudeDef) {
+    if (!claudeDef.thinking) {
+      isReasoning = false;
+      thinkingLevelMap = { off: "none" };
+    } else {
+      isReasoning = true;
+      const rawLevels =
+        Array.isArray(claudeDef.thinking.levels) && claudeDef.thinking.levels.length > 0
+          ? claudeDef.thinking.levels
+          : Array.isArray(raw.supported_reasoning_levels) && raw.supported_reasoning_levels.length > 0
+            ? raw.supported_reasoning_levels
+            : ["low", "medium", "high"];
+      thinkingLevelMap = buildStrictThinkingLevelMap(rawLevels, {
+        allowOff: Boolean(claudeDef.thinking.zero_allowed),
+      });
+    }
+  } else {
+    isReasoning = isReasoningModel(id, raw);
+
+    let rawLevels: (string | { effort?: string })[] = [];
+    if (Array.isArray(raw.supported_reasoning_levels) && raw.supported_reasoning_levels.length > 0) {
+      rawLevels = raw.supported_reasoning_levels;
+    }
+
+    // Fallback adaptativo por familia de modelo si el backend omitió el array detallado
+    if (rawLevels.length === 0 && isReasoning) {
+      if (id.includes("gpt-5") || id.includes("gpt-6") || id.includes("codex") || id.startsWith("cc-")) {
+        rawLevels = ["low", "medium", "high", "xhigh", "max"];
+      } else if (id.includes("hydrogen-high") || id.includes("tiered-high")) {
+        rawLevels = ["high"];
+      } else if (id.includes("hydrogen-medium")) {
+        rawLevels = ["medium"];
+      } else if (id.includes("hydrogen-low") || id.includes("sonar")) {
+        rawLevels = ["low"];
+      } else if (id.includes("hydrogen-xhigh") || id.includes("tiered-xhigh")) {
+        rawLevels = ["xhigh"];
+      } else {
+        rawLevels = ["low", "medium", "high"];
+      }
+    }
+
+    const isFixedSingleLevel = rawLevels.length === 1 && !id.startsWith("cc-") && !id.includes("codex");
+    thinkingLevelMap = isReasoning
+      ? buildStrictThinkingLevelMap(rawLevels, { isFixedReasoning: isFixedSingleLevel })
+      : { off: "none" };
+  }
 
   const contextWindow = resolveRecommendedContextWindow(
     id,
@@ -149,33 +272,6 @@ export function convertCliProxyToModelItem(raw: CliProxyModelItem, provider = "c
   const maxTokens = resolveSafeMaxTokens(
     typeof raw.max_tokens === "number" ? raw.max_tokens : undefined,
   );
-
-  let rawLevels: (string | { effort?: string })[] = [];
-  if (Array.isArray(raw.supported_reasoning_levels) && raw.supported_reasoning_levels.length > 0) {
-    rawLevels = raw.supported_reasoning_levels;
-  }
-
-  // Fallback adaptativo por familia de modelo si el backend omitió el array detallado
-  if (rawLevels.length === 0 && isReasoning) {
-    if (id.includes("gpt-5") || id.includes("gpt-6") || id.includes("codex") || id.startsWith("cc-")) {
-      rawLevels = ["low", "medium", "high", "xhigh", "max"];
-    } else if (id.includes("hydrogen-high") || id.includes("tiered-high")) {
-      rawLevels = ["high"];
-    } else if (id.includes("hydrogen-medium")) {
-      rawLevels = ["medium"];
-    } else if (id.includes("hydrogen-low") || id.includes("sonar")) {
-      rawLevels = ["low"];
-    } else if (id.includes("hydrogen-xhigh") || id.includes("tiered-xhigh")) {
-      rawLevels = ["xhigh"];
-    } else {
-      rawLevels = ["low", "medium", "high"];
-    }
-  }
-
-  const isFixedSingleLevel = rawLevels.length === 1 && !id.startsWith("cc-") && !id.includes("codex");
-  const thinkingLevelMap = isReasoning
-    ? buildStrictThinkingLevelMap(rawLevels, { isFixedReasoning: isFixedSingleLevel })
-    : { off: "none" };
 
   return {
     id,
@@ -219,6 +315,7 @@ export async function syncLiveCliProxyModels(
     if (!rawList || rawList.length === 0) {
       return { merged: existingModels, addedCount: 0 };
     }
+    const claudeDefMap = await fetchClaudeDefMap(client, rawList);
 
     const modelsJsonPath = options.modelsJsonPath ?? resolveModelsJsonPath();
     let parsedJson: any = null;
@@ -246,7 +343,8 @@ export async function syncLiveCliProxyModels(
 
     for (const raw of rawList) {
       if (!raw.id || existingIds.has(raw.id)) continue;
-      const diskItem = convertCliProxyToModelItem(raw, "cpam");
+      const { raw: enriched, definition } = applyClaudeModelDefinition(raw, claudeDefMap);
+      const diskItem = convertCliProxyToModelItem(enriched, "cpam", definition);
       preserveModelOverrides(diskItem, diskModelsById.get(raw.id));
       diskNewItems.push(diskItem);
       inMemoryNewItems.push(hydrateInMemoryModel(diskItem, cpamProvider));
@@ -317,6 +415,7 @@ export async function reloadLiveCliProxyModels(
   if (!rawList || rawList.length === 0) {
     return { models: [], count: 0, previousCount: 0, removedCount: 0, addedCount: 0 };
   }
+  const claudeDefMap = await fetchClaudeDefMap(client, rawList);
 
   const modelsJsonPath = options.modelsJsonPath ?? resolveModelsJsonPath();
   let previousCpamModels: ModelItem[] = [];
@@ -349,7 +448,8 @@ export async function reloadLiveCliProxyModels(
   for (const raw of rawList) {
     if (!raw.id || seenIds.has(raw.id)) continue;
     seenIds.add(raw.id);
-    const diskItem = convertCliProxyToModelItem(raw, "cpam");
+    const { raw: enriched, definition } = applyClaudeModelDefinition(raw, claudeDefMap);
+    const diskItem = convertCliProxyToModelItem(enriched, "cpam", definition);
     preserveModelOverrides(diskItem, previousModelMap.get(raw.id));
     diskModels.push(diskItem);
     inMemoryModels.push(hydrateInMemoryModel(diskItem, cpamProvider));

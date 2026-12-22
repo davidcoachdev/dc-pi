@@ -5,6 +5,22 @@ import { fetchJson, type FetchJsonOptions } from "../dc-http/dc-fetch.ts";
 
 export const DEFAULT_CLIPROXY_URL = "http://127.0.0.1:8317";
 export const DEFAULT_MGMT_KEY_FILE = path.join(os.homedir(), ".config/cliproxy/mgmt-key");
+export const DEFAULT_MODELS_MAX_SIZE_BYTES = 20 * 1024 * 1024;
+
+export interface CliProxyModelDefinition {
+  id: string;
+  display_name?: string;
+  context_length?: number;
+  max_completion_tokens?: number;
+  thinking?: {
+    min?: number;
+    max?: number;
+    zero_allowed?: boolean;
+    dynamic_allowed?: boolean;
+    disable_type?: string;
+    levels?: string[];
+  };
+}
 
 export interface CliProxyReasoningLevel {
   effort?: string;
@@ -143,6 +159,19 @@ export class CliProxyClient {
     return this.getManagement<T>(`/auth-files/download?name=${query}`);
   }
 
+  /** Fetch authoritative model definitions for a channel (e.g. "claude") from CLIProxy management API. */
+  async getModelDefinitions(channel = "claude"): Promise<CliProxyModelDefinition[]> {
+    try {
+      const encoded = encodeURIComponent(channel);
+      const res = await this.getManagement<{ models?: CliProxyModelDefinition[] }>(
+        `/model-definitions/${encoded}`,
+      );
+      return Array.isArray(res?.models) ? res.models : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Fetch raw model catalog from CLIProxy OpenAI-compatible endpoint. Uses client_version=1 for rich reasoning/effort metadata. */
   async getModels(apiKey = "DC20DEV26CAPI#"): Promise<CliProxyModelItem[]> {
     try {
@@ -151,6 +180,7 @@ export class CliProxyClient {
           Authorization: `Bearer ${apiKey}`,
         },
         timeoutMs: this.timeoutMs,
+        maxSizeBytes: DEFAULT_MODELS_MAX_SIZE_BYTES,
       });
       if (Array.isArray(res?.models) && res.models.length > 0) {
         return res.models.map((m: any) => ({
@@ -171,6 +201,7 @@ export class CliProxyClient {
           Authorization: `Bearer ${apiKey}`,
         },
         timeoutMs: this.timeoutMs,
+        maxSizeBytes: DEFAULT_MODELS_MAX_SIZE_BYTES,
       });
       return Array.isArray(res.data) ? res.data : [];
     } catch {

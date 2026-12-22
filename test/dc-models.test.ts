@@ -1178,5 +1178,507 @@ test("sortModelsConsistently and DcModelsPanel order models identically across a
   assert.deepEqual(cc01PanelList, ["codex-auto-review", "gpt-5.6-sol", "gpt-6.2-sol"]);
 });
 
+test("CliProxyClient.getModels parses >5.5MB client_version=1 response without falling back and getModelDefinitions handles management payloads", async () => {
+  const http = await import("node:http");
+  const { CliProxyClient, DEFAULT_MODELS_MAX_SIZE_BYTES } = await import(
+    "../src/integrations/dc-cliproxy/dc-cliproxy-client.ts"
+  );
+
+  assert.equal(DEFAULT_MODELS_MAX_SIZE_BYTES, 20 * 1024 * 1024);
+
+  const requestedUrls: string[] = [];
+  const padding = "x".repeat(60_000);
+  const modelsPayload = {
+    models: [
+      {
+        slug: "ap-01/claude-opus-5-5",
+        display_name: "AP-01 · Claude Opus 5.5",
+        context_window: 1_000_000,
+        max_tokens: 128_000,
+        supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max"],
+      },
+      ...Array.from({ length: 100 }, (_, i) => ({
+        slug: `filler-${i}`,
+        display_name: `Filler ${i}`,
+        description: padding,
+      })),
+    ],
+  };
+  const largeBody = JSON.stringify(modelsPayload);
+  assert.ok(Buffer.byteLength(largeBody, "utf8") > 5.5 * 1024 * 1024, "Test payload must exceed 5.5MB");
+
+  let mgmtMode: "ok" | "missing-array" | "error" = "ok";
+  const server = http.createServer((req, res) => {
+    const reqUrl = req.url ?? "";
+    requestedUrls.push(reqUrl);
+
+    if (reqUrl === "/v1/models?client_version=1") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(largeBody);
+      return;
+    }
+    if (reqUrl === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "fallback-model" }] }));
+      return;
+    }
+    if (reqUrl === "/v0/management/model-definitions/claude") {
+      if (mgmtMode === "error") {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "boom" }));
+        return;
+      }
+      if (mgmtMode === "missing-array") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ channel: "claude" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          channel: "claude",
+          models: [
+            {
+              id: "claude-opus-5-5",
+              display_name: "Claude Opus 5.5",
+              context_length: 1_000_000,
+              max_completion_tokens: 128_000,
+              thinking: {
+                dynamic_allowed: true,
+                levels: ["low", "medium", "high", "xhigh", "max"],
+              },
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+
+  try {
+    const client = new CliProxyClient({
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      managementKey: "test-key",
+      timeoutMs: 10_000,
+    });
+
+    const models = await client.getModels("test-api-key");
+    assert.equal(models.length, 101);
+    assert.equal(models[0]?.id, "ap-01/claude-opus-5-5");
+    assert.equal(models[0]?.context_window, 1_000_000);
+    assert.equal(models[0]?.max_tokens, 128_000);
+    assert.deepEqual(models[0]?.supported_reasoning_levels, ["low", "medium", "high", "xhigh", "max"]);
+    assert.deepEqual(requestedUrls, ["/v1/models?client_version=1"], "Must not fall back to plain /v1/models");
+
+    const defs = await client.getModelDefinitions("claude");
+    assert.equal(defs.length, 1);
+    assert.equal(defs[0]?.id, "claude-opus-5-5");
+    assert.equal(defs[0]?.context_length, 1_000_000);
+
+    mgmtMode = "missing-array";
+    assert.deepEqual(await client.getModelDefinitions("claude"), []);
+
+    mgmtMode = "error";
+    assert.deepEqual(await client.getModelDefinitions("claude"), []);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
+
+test("isClaude1mModel and resolveRecommendedContextWindow calibrate 128k, 200k, and 1M Claude models", async () => {
+  const {
+    isClaude1mModel,
+    resolveRecommendedContextWindow,
+    RECOMMENDED_CONTEXT_CAPS,
+  } = await import("../src/features/dc-models/core/dc-model-calibration.ts");
+
+  assert.equal(RECOMMENDED_CONTEXT_CAPS.claude, 200_000);
+  assert.equal(RECOMMENDED_CONTEXT_CAPS.claude1m, 384_000);
+
+  // Non-1M models
+  for (const id of [
+    "claude-3-5-haiku-20241022",
+    "claude-3-7-sonnet-20250219",
+    "claude-sonnet-4-20250514",
+    "claude-sonnet-4-5-20250929",
+    "claude-sonnet-4-6",
+    "claude-haiku-4-5-20251001",
+    "claude-opus-4-20250514",
+    "claude-opus-4-1-20250805",
+    "claude-opus-4-5-20251101",
+  ]) {
+    assert.equal(isClaude1mModel(id), false, `${id} should not match 1M Claude regex`);
+  }
+
+  // 1M models (unprefixed and ap-01 prefixed)
+  for (const id of [
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-opus-5-5",
+    "claude-sonnet-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5",
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "ap-01/claude-opus-5-5",
+  ]) {
+    assert.equal(isClaude1mModel(id), true, `${id} should match 1M Claude regex`);
+  }
+
+  // 128k models stay at 128k
+  assert.equal(resolveRecommendedContextWindow("claude-3-5-haiku-20241022", 128_000), 128_000);
+  assert.equal(resolveRecommendedContextWindow("claude-3-7-sonnet-20250219", 128_000), 128_000);
+
+  // 200k models (and 1M model without >200k reportedContext) stay at 200k
+  assert.equal(resolveRecommendedContextWindow("claude-sonnet-4-6", 200_000), 200_000);
+  assert.equal(resolveRecommendedContextWindow("claude-haiku-4-5-20251001", 200_000), 200_000);
+  assert.equal(resolveRecommendedContextWindow("claude-opus-4-5-20251101", 200_000), 200_000);
+  assert.equal(resolveRecommendedContextWindow("claude-opus-4-6", 200_000), 200_000);
+  assert.equal(resolveRecommendedContextWindow("claude-opus-4-6", undefined), 200_000);
+
+  // 1M models reporting 1M resolve to 384_000
+  for (const id of [
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5-2",
+    "claude-haiku-5-5",
+    "ap-01/claude-opus-5-5",
+  ]) {
+    assert.equal(resolveRecommendedContextWindow(id, 1_000_000), 384_000, `${id} at 1M must cap at 384_000`);
+  }
+});
+
+test("reloadLiveCliProxyModels applies authoritative Claude model definitions across all 4 categories", async () => {
+  const { reloadLiveCliProxyModels, syncLiveCliProxyModels } = await import(
+    "../src/features/dc-models/core/dc-models-sync.ts"
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-models-claude-defs-"));
+  const modelsJsonPath = path.join(tmpDir, "models.json");
+  fs.writeFileSync(
+    modelsJsonPath,
+    JSON.stringify({ providers: { cpam: { models: [] } } }, null, 2),
+    "utf8",
+  );
+
+  try {
+    let defCalls = 0;
+    const definitions = [
+      {
+        id: "claude-3-5-haiku-20241022",
+        display_name: "Claude 3.5 Haiku",
+        context_length: 128_000,
+        max_completion_tokens: 8_192,
+      },
+      {
+        id: "claude-fable-5-2",
+        display_name: "Claude Fable 5.2",
+        context_length: 1_000_000,
+        max_completion_tokens: 128_000,
+        thinking: { dynamic_allowed: true, levels: ["low", "medium", "high", "xhigh", "max"] },
+      },
+      {
+        id: "claude-opus-5-5",
+        display_name: "Claude Opus 5.5",
+        context_length: 1_000_000,
+        max_completion_tokens: 128_000,
+        thinking: { dynamic_allowed: true, levels: ["low", "medium", "high", "xhigh", "max"] },
+      },
+      {
+        id: "claude-sonnet-5-5",
+        display_name: "Claude Sonnet 5.5",
+        context_length: 1_000_000,
+        max_completion_tokens: 128_000,
+        thinking: {
+          zero_allowed: true,
+          dynamic_allowed: true,
+          disable_type: "between_tools",
+          levels: ["low", "medium", "high", "xhigh", "max"],
+        },
+      },
+      {
+        id: "claude-opus-4-7",
+        display_name: "Claude Opus 4.7",
+        context_length: 1_000_000,
+        max_completion_tokens: 128_000,
+        thinking: {
+          zero_allowed: true,
+          dynamic_allowed: true,
+          levels: ["low", "medium", "high", "xhigh", "max"],
+        },
+      },
+      {
+        id: "claude-sonnet-4-6",
+        display_name: "Claude Sonnet 4.6",
+        context_length: 200_000,
+        max_completion_tokens: 64_000,
+        thinking: {
+          min: 1024,
+          max: 128_000,
+          zero_allowed: true,
+          levels: ["low", "medium", "high", "max"],
+        },
+      },
+      {
+        id: "claude-opus-4-5-20251101",
+        display_name: "Claude Opus 4.5",
+        context_length: 200_000,
+        max_completion_tokens: 64_000,
+        thinking: { min: 1024, max: 128_000, zero_allowed: true },
+      },
+      {
+        id: "claude-opus-4-1-20250805",
+        display_name: "Claude Opus 4.1",
+        context_length: 200_000,
+        max_completion_tokens: 32_000,
+        thinking: { min: 1024, max: 128_000 },
+      },
+    ];
+
+    const mockClient = {
+      getModels: async () => [
+        {
+          id: "claude-3-5-haiku-20241022",
+          context_window: 200_000,
+          max_tokens: 16_384,
+          supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max"],
+        },
+        { id: "claude-fable-5-2" },
+        { id: "ap-01/claude-opus-5-5" },
+        { id: "claude-sonnet-5-5" },
+        { id: "claude-opus-4-7" },
+        { id: "claude-sonnet-4-6" },
+        { id: "claude-opus-4-5-20251101" },
+        { id: "claude-opus-4-1-20250805" },
+      ],
+      getModelDefinitions: async (channel?: string) => {
+        defCalls++;
+        assert.equal(channel, "claude");
+        return definitions;
+      },
+    } as any;
+
+    const res = await reloadLiveCliProxyModels({
+      persistToDisk: false,
+      client: mockClient,
+      modelsJsonPath,
+    });
+    assert.equal(defCalls, 1);
+
+    const byId = new Map(res.models.map((m) => [m.id, m]));
+
+    // Category 1: no thinking (erroneous /v1/models levels overridden)
+    const haiku35 = byId.get("claude-3-5-haiku-20241022") as any;
+    assert.equal(haiku35.reasoning, false);
+    assert.deepEqual(haiku35.thinkingLevelMap, { off: "none" });
+    assert.equal(haiku35.contextWindow, 128_000);
+    assert.equal(haiku35.maxTokens, 8_192);
+    assert.equal(haiku35.name, "Claude 3.5 Haiku");
+
+    // Category 2: levels low..max, NO zero_allowed
+    for (const id of ["claude-fable-5-2", "ap-01/claude-opus-5-5"]) {
+      const m = byId.get(id) as any;
+      assert.equal(m.reasoning, true, id);
+      assert.equal(m.contextWindow, 384_000, id);
+      assert.equal(m.maxTokens, 65_536, id);
+      assert.deepEqual(m.thinkingLevelMap, {
+        off: null,
+        minimal: null,
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+        max: "max",
+      }, id);
+    }
+
+    // Category 3: levels low..max, zero_allowed: true
+    for (const id of ["claude-sonnet-5-5", "claude-opus-4-7"]) {
+      const m = byId.get(id) as any;
+      assert.equal(m.reasoning, true, id);
+      assert.equal(m.contextWindow, 384_000, id);
+      assert.equal(m.maxTokens, 65_536, id);
+      assert.deepEqual(m.thinkingLevelMap, {
+        off: "none",
+        minimal: null,
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+        max: "max",
+      }, id);
+    }
+
+    // Category 4: levels low..high,max, zero_allowed: true, 200k/64k
+    const sonnet46 = byId.get("claude-sonnet-4-6") as any;
+    assert.equal(sonnet46.reasoning, true);
+    assert.equal(sonnet46.contextWindow, 200_000);
+    assert.equal(sonnet46.maxTokens, 64_000);
+    assert.deepEqual(sonnet46.thinkingLevelMap, {
+      off: "none",
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: null,
+      max: "max",
+    });
+
+    // Legacy budget-only with zero_allowed: true
+    const opus45 = byId.get("claude-opus-4-5-20251101") as any;
+    assert.equal(opus45.reasoning, true);
+    assert.equal(opus45.contextWindow, 200_000);
+    assert.equal(opus45.maxTokens, 64_000);
+    assert.deepEqual(opus45.thinkingLevelMap, {
+      off: "none",
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: null,
+      max: null,
+    });
+
+    // Legacy budget-only without zero_allowed
+    const opus41 = byId.get("claude-opus-4-1-20250805") as any;
+    assert.equal(opus41.reasoning, true);
+    assert.equal(opus41.contextWindow, 200_000);
+    assert.equal(opus41.maxTokens, 32_000);
+    assert.deepEqual(opus41.thinkingLevelMap, {
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: null,
+      max: null,
+    });
+
+    // Guard: syncLiveCliProxyModels must skip getModelDefinitions when no claude- model is present
+    let nonClaudeDefCalls = 0;
+    const nonClaudeClient = {
+      getModels: async () => [{ id: "cc-01/gpt-5-codex", context_window: 200_000, max_tokens: 16_384 }],
+      getModelDefinitions: async () => {
+        nonClaudeDefCalls++;
+        return definitions;
+      },
+    } as any;
+    const nonClaudeRes = await syncLiveCliProxyModels([], {
+      persistToDisk: false,
+      client: nonClaudeClient,
+      modelsJsonPath,
+    });
+    assert.equal(nonClaudeRes.addedCount, 1);
+    assert.equal(nonClaudeDefCalls, 0);
+
+    // syncLiveCliProxyModels also applies Claude definitions when claude- models are present
+    const syncClaudeRes = await syncLiveCliProxyModels([], {
+      persistToDisk: false,
+      client: mockClient,
+      modelsJsonPath,
+    });
+    const syncedHaiku = syncClaudeRes.merged.find((m) => m.id === "claude-3-5-haiku-20241022") as any;
+    assert.equal(syncedHaiku.reasoning, false);
+    assert.equal(syncedHaiku.contextWindow, 128_000);
+    assert.equal(syncedHaiku.maxTokens, 8_192);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("formatModelDisplayName and DcModelsPanel strip ap-01 prefix and fallback cleanly without definitions", async () => {
+  const { formatModelDisplayName, reloadLiveCliProxyModels, isReasoningModel } = await import(
+    "../src/features/dc-models/core/dc-models-sync.ts"
+  );
+
+  assert.equal(
+    formatModelDisplayName("ap-01/claude-opus-5-5", "AP-01 · Claude Opus 5.5"),
+    "AP-01 · Claude Opus 5.5",
+  );
+
+  const panel = new DcModelsPanel({
+    theme: dummyTheme,
+    models: [{ id: "ap-01/claude-opus-5-5", provider: "cpam", name: "AP-01 · Claude Opus 5.5" }],
+    tabs: [{ id: "ap-01", title: "AP-01" }],
+    onApply: () => {},
+    onCancel: () => {},
+    requestRender: () => {},
+  });
+  const lines = panel.render(80);
+  assert.ok(lines.some((l) => l.includes("Claude Opus 5.5") && !l.includes("AP-01 · Claude")));
+
+  // Fallback regex excludes claude-3-5-haiku and recognizes sonnet-4/5, fable-5, haiku-4-5/5-5, opus
+  assert.equal(isReasoningModel("claude-3-5-haiku-20241022"), false);
+  assert.equal(isReasoningModel("claude-sonnet-4-6"), true);
+  assert.equal(isReasoningModel("claude-sonnet-5-5"), true);
+  assert.equal(isReasoningModel("claude-fable-5-2"), true);
+  assert.equal(isReasoningModel("claude-haiku-4-5-20251001"), true);
+  assert.equal(isReasoningModel("claude-haiku-5-5"), true);
+  assert.equal(isReasoningModel("ap-01/claude-opus-5-5"), true);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-models-claude-fallback-"));
+  const modelsJsonPath = path.join(tmpDir, "models.json");
+  fs.writeFileSync(
+    modelsJsonPath,
+    JSON.stringify({ providers: { cpam: { models: [] } } }, null, 2),
+    "utf8",
+  );
+
+  try {
+    // Fallback when getModelDefinitions returns []
+    const emptyDefsRes = await reloadLiveCliProxyModels({
+      persistToDisk: false,
+      modelsJsonPath,
+      client: {
+        getModels: async () => [
+          { id: "claude-3-5-haiku-20241022" },
+          { id: "claude-sonnet-4-6" },
+          { id: "claude-fable-5-2" },
+          { id: "claude-haiku-4-5-20251001" },
+          { id: "claude-haiku-5-5" },
+        ],
+        getModelDefinitions: async () => [],
+      } as any,
+    });
+    const emptyById = new Map(emptyDefsRes.models.map((m) => [m.id, m as any]));
+    assert.equal(emptyById.get("claude-3-5-haiku-20241022").reasoning, false);
+    for (const id of ["claude-sonnet-4-6", "claude-fable-5-2", "claude-haiku-4-5-20251001", "claude-haiku-5-5"]) {
+      assert.equal(emptyById.get(id).reasoning, true, id);
+      assert.deepEqual(emptyById.get(id).thinkingLevelMap, {
+        off: "none",
+        minimal: null,
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: null,
+        max: null,
+      }, id);
+    }
+
+    // Fallback when getModelDefinitions is absent on mock client
+    const absentDefsRes = await reloadLiveCliProxyModels({
+      persistToDisk: false,
+      modelsJsonPath,
+      client: {
+        getModels: async () => [{ id: "claude-sonnet-5-5" }],
+      } as any,
+    });
+    assert.equal(absentDefsRes.models[0]?.reasoning, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
