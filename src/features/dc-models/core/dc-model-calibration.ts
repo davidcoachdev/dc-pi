@@ -29,10 +29,21 @@ export const RECOMMENDED_CONTEXT_CAPS: Record<string, number> = {
   codex: 272_000,
   openai: 272_000,
   claude: 200_000,
+  // Anthropic auto-compacts 1M Claude models near ~367K tokens; with Pi's
+  // reserveTokens = 16_384, 384_000 triggers compaction at 367_616 tokens.
+  claude1m: 384_000,
   nvidia: 256_000,
   deepseek: 256_000,
   default: 128_000,
 };
+
+const CLAUDE_1M_MODEL_RE =
+  /claude-(?:fable-5(?:-\d+)?|sonnet-5(?:-\d+)?|haiku-5-5|opus-4-(?:[6-9]|\d{2,3})|opus-5(?:-\d+)?)(?:\b|$)/i;
+
+/** Returns true for Claude model IDs that support a 1M native context window. */
+export function isClaude1mModel(modelId: string): boolean {
+  return CLAUDE_1M_MODEL_RE.test(modelId);
+}
 
 /**
  * Resuelve la ventana de contexto recomendada y segura para un modelo.
@@ -43,6 +54,8 @@ export function resolveRecommendedContextWindow(modelId: string, reportedContext
 
   const id = modelId.toLowerCase();
   const prov = (provider ?? "").toLowerCase();
+  const hasReportedContext =
+    typeof reportedContext === "number" && Number.isFinite(reportedContext) && reportedContext > 0;
   let recommendedCap = RECOMMENDED_CONTEXT_CAPS.default;
 
   if (
@@ -58,7 +71,10 @@ export function resolveRecommendedContextWindow(modelId: string, reportedContext
   } else if (id.includes("gpt") || id.includes("codex") || id.includes("openai")) {
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.gpt;
   } else if (id.includes("claude")) {
-    recommendedCap = RECOMMENDED_CONTEXT_CAPS.claude;
+    recommendedCap =
+      isClaude1mModel(id) && hasReportedContext && reportedContext > RECOMMENDED_CONTEXT_CAPS.claude
+        ? RECOMMENDED_CONTEXT_CAPS.claude1m
+        : RECOMMENDED_CONTEXT_CAPS.claude;
   } else if (
     id.includes("nemotron") ||
     id.includes("nvidia") ||
@@ -72,7 +88,7 @@ export function resolveRecommendedContextWindow(modelId: string, reportedContext
     recommendedCap = RECOMMENDED_CONTEXT_CAPS.deepseek;
   }
 
-  if (typeof reportedContext === "number" && Number.isFinite(reportedContext) && reportedContext > 0) {
+  if (hasReportedContext) {
     return Math.min(Math.floor(reportedContext), recommendedCap);
   }
 

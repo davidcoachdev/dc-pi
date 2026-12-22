@@ -376,8 +376,8 @@ export class DcModelsPanel implements Component {
         name = idWithoutPrefix;
       }
     }
-    // Remover prefijos tipo 'AC01 · ', 'AC-02 · ', 'CC-01 · ', 'UC-03 · ' si vienen en el name
-    name = name.replace(/^(?:ac-?\d+|cc-?\d+|uc[-_]?\d+)\s*[·\-\/]\s*/i, "");
+    // Remover prefijos tipo 'AC01 · ', 'AC-02 · ', 'AP-01 · ', 'CC-01 · ', 'UC-03 · ' si vienen en el name
+    name = name.replace(/^(?:ac-?\d+|ap-?\d+|cc-?\d+|uc[-_]?\d+)\s*[·\-\/]\s*/i, "");
     return name;
   }
 
