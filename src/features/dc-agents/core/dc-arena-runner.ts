@@ -11,7 +11,8 @@
 import { execFile } from "node:child_process";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { DcWorktreeManager } from "./dc-worktree-manager.ts";
+import { DcWorktreeManager, type WorktreeFreezeManifest } from "./dc-worktree-manager.ts";
+import { inferModelFamily } from "../../dc-models/core/dc-model-family.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -39,6 +40,7 @@ export interface ArenaCandidateResult {
   diff: string;
   verificationStatus: "passed" | "failed" | "skipped";
   durationMs: number;
+  freezeManifest?: WorktreeFreezeManifest;
   error?: string;
 }
 
@@ -185,12 +187,18 @@ export function buildArenaMarkdownScorecard(
   candidates: ArenaCandidateResult[],
   evaluation: ArenaEvaluationResult
 ): string {
+  const families = candidates.map((c) => inferModelFamily(c.model));
+  const knownFamilies = families.filter((f) => f !== "unknown");
+  const uniqueKnown = new Set(knownFamilies);
+  const isHomogeneous = candidates.length >= 2 && knownFamilies.length >= 2 && uniqueKnown.size === 1;
+
   const lines: string[] = [
     `### ⚔️ DC Agent Arena — Tarjeta de Puntuación (Scorecard)`,
     `**Tarea:** ${task}`,
     "",
     `| Métrica | ${candidates.map((c) => `**${c.name}** (${c.model})`).join(" | ")} |`,
     `| :--- | ${candidates.map(() => ":---").join(" | ")} |`,
+    `| **Familia Cognitiva** | ${families.map((f) => `\`${f.toUpperCase()}\``).join(" | ")} |`,
     `| **Estado de Pruebas** | ${candidates.map((c) => c.verificationStatus === "passed" ? "✔ PASS" : c.verificationStatus === "failed" ? "✖ FAIL" : "⚪ SKIPPED").join(" | ")} |`,
     `| **Líneas Modificadas** | ${candidates.map((c) => `+${c.diffStat.insertions} / -${c.diffStat.deletions} (total: ${c.diffStat.totalChanges})`).join(" | ")} |`,
     `| **Archivos Tocados** | ${candidates.map((c) => `${c.diffStat.filesChanged} archivo(s)`).join(" | ")} |`,
@@ -199,6 +207,14 @@ export function buildArenaMarkdownScorecard(
     "",
     `**Dictamen del Árbitro:** ${evaluation.reason}`,
   ];
+
+  if (isHomogeneous) {
+    const familyName = knownFamilies[0]!.toUpperCase();
+    lines.push(
+      "",
+      `> ⚠️ **Alerta de Sesgo Inductivo:** Todos los contendientes evaluados pertenecen a la misma familia cognitiva (${familyName}). Se pierde la independencia cognitiva (sesgo inductivo compartido).`
+    );
+  }
 
   return lines.join("\n");
 }
@@ -235,6 +251,9 @@ export async function runArenaContest(options: ArenaContestOptions): Promise<Are
           await cand.workerFn(worktreeHandle.worktreePath);
         }
 
+        // Congelamiento criptográfico SHA-256 del trabajo del candidato previo a la verificación (Zero Unvalidated Tail Edits)
+        const freezeManifest = await worktreeManager.freezeStagedFiles(worktreeHandle.worktreePath);
+
         // Ejecutar verificación opcional en el worktree
         let verificationStatus: "passed" | "failed" | "skipped" = "skipped";
         if (verificationCommand) {
@@ -244,6 +263,13 @@ export async function runArenaContest(options: ArenaContestOptions): Promise<Are
               timeout: 30000,
             });
             verificationStatus = "passed";
+          } catch {
+            verificationStatus = "failed";
+          }
+
+          // Verificar que la ejecución de pruebas no haya alterado los artefactos del worker
+          try {
+            await worktreeManager.assertNoTailEdits(worktreeHandle.worktreePath, freezeManifest);
           } catch {
             verificationStatus = "failed";
           }
@@ -277,6 +303,7 @@ export async function runArenaContest(options: ArenaContestOptions): Promise<Are
           diff: diffOutput,
           verificationStatus,
           durationMs,
+          freezeManifest,
         };
       } catch (err: any) {
         return {

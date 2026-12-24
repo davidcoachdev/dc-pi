@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import {
   parseDiffStat,
   evaluateArenaWinner,
+  buildArenaMarkdownScorecard,
   runArenaContest,
   type ArenaCandidateResult,
 } from "../src/features/dc-agents/core/dc-arena-runner.ts";
@@ -69,6 +70,50 @@ test("dc-arena: evaluateArenaWinner prioritizes passing verification and KISS (m
   const eval2 = evaluateArenaWinner(candAFailing, candB);
   assert.equal(eval2.winner, "Model-B");
   assert.ok(eval2.reason.includes("pruebas") || eval2.reason.includes("verificación"));
+});
+
+test("dc-arena: buildArenaMarkdownScorecard includes cognitive family and warns on inductive bias", () => {
+  const candGoogle: ArenaCandidateResult = {
+    name: "Model-Google",
+    model: "gemini-3.8-flash",
+    worktreePath: "/tmp/g",
+    diffStat: { filesChanged: 1, insertions: 5, deletions: 1, totalChanges: 6 },
+    diff: "...",
+    verificationStatus: "passed",
+    durationMs: 1000,
+  };
+
+  const candAnthropic: ArenaCandidateResult = {
+    name: "Model-Anthropic",
+    model: "claude-3-5-sonnet",
+    worktreePath: "/tmp/a",
+    diffStat: { filesChanged: 2, insertions: 10, deletions: 2, totalChanges: 12 },
+    diff: "...",
+    verificationStatus: "passed",
+    durationMs: 2000,
+  };
+
+  const evalHeterogeneous = evaluateArenaWinner(candGoogle, candAnthropic);
+  const cardHeterogeneous = buildArenaMarkdownScorecard("Tarea heterogénea", [candGoogle, candAnthropic], evalHeterogeneous);
+  assert.ok(cardHeterogeneous.includes("`GOOGLE`"));
+  assert.ok(cardHeterogeneous.includes("`ANTHROPIC`"));
+  assert.ok(!cardHeterogeneous.includes("Alerta de Sesgo Inductivo"));
+
+  // Two Anthropic models -> bias warning
+  const candAnthropic2: ArenaCandidateResult = {
+    name: "Model-Claude-Haiku",
+    model: "claude-3-haiku",
+    worktreePath: "/tmp/h",
+    diffStat: { filesChanged: 1, insertions: 8, deletions: 1, totalChanges: 9 },
+    diff: "...",
+    verificationStatus: "passed",
+    durationMs: 1500,
+  };
+
+  const evalHomogeneous = evaluateArenaWinner(candAnthropic, candAnthropic2);
+  const cardHomogeneous = buildArenaMarkdownScorecard("Tarea homogénea", [candAnthropic, candAnthropic2], evalHomogeneous);
+  assert.ok(cardHomogeneous.includes("Alerta de Sesgo Inductivo"));
+  assert.ok(cardHomogeneous.includes("ANTHROPIC"));
 });
 
 test("dc-arena: runArenaContest executes two contenders in isolated worktrees and builds scorecard", async () => {
