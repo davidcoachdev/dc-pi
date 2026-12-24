@@ -28,4 +28,6 @@ export * from "./core/dc-effort-policy.ts";
 export * from "./core/dc-ephemeral-manager.ts";
 export * from "./core/dc-taxi-accounts.ts";
 export * from "./core/dc-taxi-quota.ts";
+export * from "./core/dc-worktree-manager.ts";
+export * from "./core/dc-arena-runner.ts";
 export * from "./tools/dc-ephemeral-tools.ts";

@@ -432,3 +432,10 @@ export default function dcModelsExtension(pi: ExtensionAPI): void {
     // Graceful fallback
   }
 }
+
+export {
+  inferModelFamily,
+  checkFamilyIndependence,
+  type ModelFamily,
+  type FamilyIndependenceResult,
+} from "./core/dc-model-family.ts";
